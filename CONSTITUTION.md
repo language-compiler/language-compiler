@@ -152,3 +152,58 @@ Security is part of the language.
 Unsafe behavior must always be explicit.
 
 EOF
+
+---
+
+# Article VIII — Principle of Intent
+
+The purpose of S-Lang is to enable programmers to express computational intent as naturally and clearly as possible.
+
+The language SHALL prioritize clarity of intent over syntactic rigidity.
+
+The compiler SHALL understand every language construct through deterministic rules defined by the language specification.
+
+---
+
+# Article IX — Principle of Canonical Representation
+
+Every language feature SHALL have exactly one canonical representation.
+
+Multiple source forms MAY exist for the convenience of programmers.
+
+All accepted source forms SHALL normalize into the same canonical representation before lexical analysis.
+
+The compiler SHALL compile only the canonical representation.
+
+---
+
+# Article X — Principle of Deterministic Understanding
+
+The compiler SHALL never guess programmer intent.
+
+When multiple interpretations exist, compilation SHALL fail with an Intent Ambiguity Diagnostic.
+
+Compiler behavior SHALL be deterministic and reproducible across compliant implementations.
+
+---
+
+# Article XI — Principle of Human-Centered Design
+
+S-Lang SHALL be designed primarily for human comprehension.
+
+Language features SHOULD resemble natural reasoning whenever such design does not reduce correctness, security, performance, or determinism.
+
+Human-friendly syntax SHALL remain optional.
+
+Canonical syntax SHALL always exist.
+
+---
+
+# Article XII — Principle of Language Evolution
+
+The language MAY evolve through the addition of new source forms, aliases, and expressive constructs.
+
+Every addition SHALL preserve backward compatibility with the canonical language unless explicitly approved through the project's language evolution process.
+
+The canonical language SHALL remain small, stable, and deterministic.
+
