@@ -199,3 +199,81 @@ The parser only understands one language.
 
 The programmer may write several equivalent forms.
 
+
+---
+
+# 9. Intent Analysis
+
+Before normalization begins, the compiler SHALL perform Intent Analysis.
+
+Intent Analysis determines whether a source construct expresses one and only one valid semantic meaning.
+
+If multiple interpretations are possible, compilation SHALL fail.
+
+Intent Analysis SHALL be deterministic.
+
+Intent Analysis SHALL NOT rely on probabilistic systems, artificial intelligence, or implementation-specific heuristics.
+
+---
+
+# 10. Intent Ambiguity
+
+A source construct is ambiguous when more than one valid interpretation exists.
+
+Example
+
+Invalid
+
+user is admin
+
+Possible meanings
+
+- Equality comparison
+- Assignment
+- Role membership
+- Type relationship
+
+Because the intent is ambiguous, the compiler SHALL reject the source and request clarification.
+
+---
+
+# 11. Compilation Pipeline
+
+Source Code
+
+↓
+
+Intent Analysis
+
+↓
+
+Source Normalization
+
+↓
+
+Canonical S-Lang
+
+↓
+
+Lexer
+
+↓
+
+Parser
+
+↓
+
+AST
+
+↓
+
+Semantic Analysis
+
+↓
+
+Optimization
+
+↓
+
+Code Generation
+
