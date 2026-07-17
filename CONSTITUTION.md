@@ -1,6 +1,4 @@
-cd ~/language-compiler/s-lang
 
-cat > CONSTITUTION.md <<'EOF'
 ---
 Title: S-Lang Constitution
 Document ID: SL-CON-0001
