@@ -1,221 +1,139 @@
 ---
 Title: Lexical Structure
-Document ID: SL-SPEC-0101
+Document ID: SL-LANG-0001
 Version: 0.1.0
 Status: Draft
 Repository: language-compiler/s-lang
 Project: S-Lang Programming Language
 Compiler: Byngo
+Created: 2026-07-20
+Last Updated: 2026-07-20
+Related:
+  - 00-source-files.md
+  - 02-tokens.md
+  - ../../CONSTITUTION.md
 ---
 
 # Lexical Structure
 
-> "Every S-Lang program begins as a sequence of Unicode characters."
+> "Every valid S-Lang program begins as a sequence of Unicode characters."
 
 ---
 
 # 1. Purpose
 
-This specification defines how source text is transformed into lexical tokens.
+This specification defines the lexical structure of the S-Lang Programming Language.
 
-All conforming compilers SHALL implement the rules defined in this document.
+Lexical analysis transforms normalized source text into a deterministic stream of tokens for parsing.
+
+The lexical rules apply after Intent Analysis and Source Normalization have completed successfully.
 
 ---
 
-# 2. Scope
+# 2. Position in the Language Pipeline
 
-This specification defines:
+```
+Source Code
 
-- character encoding
-- source normalization
-- whitespace
-- newlines
-- tabs
-- Unicode
+↓
+
+Intent Analysis
+
+↓
+
+Source Normalization
+
+↓
+
+Canonical Source
+
+↓
+
+Lexical Analysis
+
+↓
+
+Token Stream
+
+↓
+
+Parser
+```
+
+Only canonical source code SHALL be processed by the lexer.
+
+---
+
+# 3. Lexical Elements
+
+The lexical structure consists of:
+
+- identifiers
+- keywords
+- literals
+- operators
+- punctuation
 - comments
-- token boundaries
-- reserved characters
+- whitespace
+- delimiters
 
-Grammar is specified separately.
-
----
-
-# 3. Character Encoding
-
-## SL-REQ-0101-001
-
-Source files MUST be encoded using UTF-8.
+Each element is specified in a dedicated chapter.
 
 ---
 
-## SL-REQ-0101-002
+# 4. Character Set
 
-Malformed UTF-8 SHALL produce a compiler diagnostic.
+Source code SHALL be interpreted as UTF-8 encoded Unicode text.
 
----
-
-## SL-REQ-0101-003
-
-The compiler SHALL process Unicode code points rather than raw bytes after decoding.
+Malformed UTF-8 SHALL produce a diagnostic before lexical analysis begins.
 
 ---
 
-# 4. Source Normalization
+# 5. Longest Match Rule
 
-## SL-REQ-0101-004
+Where multiple valid lexical interpretations exist, the lexer SHALL consume the longest valid token.
 
-The compiler SHALL normalize line endings internally.
-
-Supported inputs:
-
-- LF
-- CRLF
+This rule ensures deterministic tokenization.
 
 ---
 
-## SL-REQ-0101-005
+# 6. Ignored Elements
 
-Compilers MUST preserve original source locations for diagnostics.
+Unless otherwise specified:
 
----
+- whitespace separates tokens
+- comments are ignored
+- line endings are normalized
 
-# 5. Whitespace
-
-Whitespace separates tokens where necessary.
-
-Whitespace SHALL NOT affect program semantics except where required to distinguish adjacent tokens.
-
-Accepted whitespace includes:
-
-- Space (U+0020)
-- Horizontal Tab (U+0009)
-- New Line
-- Carriage Return
+Ignored elements SHALL NOT alter program semantics except where explicitly defined.
 
 ---
 
-# 6. Tabs
+# 7. Determinism
 
-Tabs are permitted.
+Given identical canonical source, every conforming implementation SHALL produce an identical token stream.
 
-The official formatter SHOULD convert indentation to spaces.
-
-Compilers SHALL NOT assign semantic meaning to indentation.
+Lexer implementation details SHALL NOT affect observable language behavior.
 
 ---
 
-# 7. Newlines
+# 8. Error Handling
 
-A newline MAY terminate a statement.
+Invalid lexical elements SHALL produce deterministic diagnostics.
 
-Whether a newline terminates a statement depends on the grammar.
+Lexical analysis SHALL terminate upon encountering unrecoverable lexical errors.
 
-Newlines inside grouping constructs do not terminate statements.
-
-Examples:
-
-(
-[
-{
+Recoverable implementations MAY continue tokenization for diagnostic purposes.
 
 ---
 
-# 8. Unicode
+# 9. Future Evolution
 
-UTF-8 source files MAY contain Unicode characters.
-
-Keyword spelling SHALL remain ASCII.
-
-Unicode identifiers are specified separately.
+Future lexical features SHALL preserve deterministic tokenization and remain compatible with the language principles.
 
 ---
 
-# 9. Comments
+# Summary
 
-The language supports:
-
-- single-line comments
-- block comments
-- nested block comments
-- documentation comments
-
-Comment syntax is defined in a dedicated specification.
-
-Comments SHALL NOT affect program semantics.
-
----
-
-# 10. Reserved Characters
-
-The following characters are reserved:
-
-@
-
-#
-
-$
-
-`
-
-~
-
-^
-
-Reserved characters SHALL NOT appear outside contexts defined by future specifications.
-
----
-
-# 11. Token Separation
-
-Tokens SHALL be separated whenever adjacent characters could produce ambiguity.
-
-Example:
-
-Valid
-
-let age = 20
-
-Invalid
-
-letage=20
-
----
-
-# 12. Canonical Formatting
-
-Official tooling SHALL produce one canonical formatting style.
-
-Formatting SHALL NOT change program semantics.
-
----
-
-# 13. Compiler Requirements
-
-A conforming compiler SHALL:
-
-- decode UTF-8
-- normalize line endings
-- preserve source locations
-- ignore insignificant whitespace
-- recognize comments
-- identify lexical boundaries
-
----
-
-# 14. Rationale
-
-The lexical structure minimizes ambiguity while remaining portable across operating systems and development environments.
-
----
-
-# 15. Future Specifications
-
-The following specifications extend this document:
-
-- Tokens
-- Keywords
-- Identifiers
-- Comments
-- Literals
-- Operators
+The lexical structure defines how canonical Unicode source text is transformed into the deterministic token stream upon which the remainder of the language specification is built.
 
