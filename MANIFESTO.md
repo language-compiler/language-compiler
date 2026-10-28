@@ -1,6 +1,3 @@
-cd ~/language-compiler/s-lang
-
-cat > MANIFESTO.md <<'EOF'
 ---
 Title: S-Lang Manifesto
 Document ID: SL-MAN-0001
@@ -237,4 +234,3 @@ It should depend on expressing better intent.
 
 That is the purpose of S-Lang.
 
-EOF
