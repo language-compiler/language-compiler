@@ -1,10 +1,87 @@
+use std::cmp::Ordering;
 use std::collections::HashMap;
+use std::fmt;
 
 use crate::sir::{Block, Function, Instruction, Module, Value};
+
+const MAX_CALL_DEPTH: usize = 256;
+
+#[derive(Debug, Clone)]
+pub struct RuntimeError {
+    message: String,
+}
+
+impl RuntimeError {
+    pub fn new(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+        }
+    }
+}
+
+impl fmt::Display for RuntimeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.message.starts_with("Runtime: ") {
+            write!(f, "Runtime Error: {}", &self.message["Runtime: ".len()..])
+        } else {
+            write!(f, "Runtime Error: {}", self.message)
+        }
+    }
+}
+
+impl std::error::Error for RuntimeError {}
+
+pub type RuntimeResult<T> = Result<T, RuntimeError>;
+
+#[derive(Debug, Clone)]
+enum Flow {
+    Next,
+    Jump(String),
+    Return(Option<Value>),
+}
+
+#[derive(Clone, Copy)]
+enum Arith {
+    Add,
+    Subtract,
+    Multiply,
+    Divide,
+    Modulo,
+}
+
+impl Arith {
+    fn symbol(self) -> &'static str {
+        match self {
+            Self::Add => "+",
+            Self::Subtract => "-",
+            Self::Multiply => "*",
+            Self::Divide => "/",
+            Self::Modulo => "%",
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Cmp {
+    Less,
+    LessEqual,
+    Greater,
+    GreaterEqual,
+}
 
 pub struct Interpreter {
     variables: HashMap<String, Value>,
     temporaries: HashMap<String, Value>,
+    output: Option<String>,
+    step_limit: Option<u64>,
+    steps: u64,
+    depth: usize,
+}
+
+impl Default for Interpreter {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl Interpreter {
@@ -12,58 +89,153 @@ impl Interpreter {
         Self {
             variables: HashMap::new(),
             temporaries: HashMap::new(),
+            output: None,
+            step_limit: None,
+            steps: 0,
+            depth: 0,
         }
+    }
+
+    pub fn capturing() -> Self {
+        let mut interpreter = Self::new();
+        interpreter.output = Some(String::new());
+        interpreter
+    }
+
+    pub fn with_step_limit(mut self, limit: u64) -> Self {
+        self.step_limit = Some(limit);
+        self
+    }
+
+    pub fn take_output(&mut self) -> String {
+        self.output.as_mut().map(std::mem::take).unwrap_or_default()
+    }
+
+    /// Fallible compatibility entry point returning a structured runtime error.
+    pub fn try_run_module(&mut self, module: &Module) -> RuntimeResult<()> {
+        self.run_module(module).map_err(RuntimeError::new)
     }
 
     pub fn run_module(&mut self, module: &Module) -> Result<(), String> {
         self.variables.clear();
         self.temporaries.clear();
+        self.steps = 0;
+        self.depth = 0;
 
         let main = module
             .functions
             .iter()
             .find(|function| function.name == "main")
+            .cloned()
             .ok_or_else(|| "Runtime: main function not found".to_string())?;
 
-        self.run_function(main)
+        if !main.parameters.is_empty() {
+            return Err(format!(
+                "Runtime: main expects no parameters, but declares {}",
+                main.parameters.len()
+            ));
+        }
+
+        self.run_function(module, &main, Vec::new())?;
+        Ok(())
     }
 
-    fn run_function(&mut self, function: &Function) -> Result<(), String> {
-        let mut current = String::from("entry");
+    fn run_function(
+        &mut self,
+        module: &Module,
+        function: &Function,
+        arguments: Vec<Value>,
+    ) -> Result<Option<Value>, String> {
+        if arguments.len() != function.parameters.len() {
+            return Err(format!(
+                "Runtime: function '{}' expects {} argument(s), received {}",
+                function.name,
+                function.parameters.len(),
+                arguments.len()
+            ));
+        }
+
+        let mut blocks: HashMap<&str, &Block> = HashMap::new();
+
+        for block in &function.blocks {
+            if blocks.insert(block.name.as_str(), block).is_some() {
+                return Err(format!(
+                    "Runtime: duplicate block '{}' in function '{}'",
+                    block.name, function.name
+                ));
+            }
+        }
+
+        let mut current = if blocks.contains_key("entry") {
+            "entry".to_string()
+        } else {
+            function
+                .blocks
+                .first()
+                .map(|block| block.name.clone())
+                .ok_or_else(|| format!("Runtime: function '{}' has no blocks", function.name))?
+        };
+
+        for (parameter, argument) in function.parameters.iter().zip(arguments) {
+            self.variables.insert(parameter.clone(), argument);
+        }
 
         loop {
-            let block = function
-                .blocks
-                .iter()
-                .find(|block| block.name == current)
-                .ok_or_else(|| {
-                    format!(
-                        "Runtime: block '{}' not found in function '{}'",
-                        current, function.name
-                    )
-                })?;
+            let block = blocks.get(current.as_str()).copied().ok_or_else(|| {
+                let mut names: Vec<&str> = blocks.keys().copied().collect();
+                names.sort_unstable();
 
-            match self.run_block(block)? {
-                Some(target) => current = target,
-                None => return Ok(()),
+                format!(
+                    "Runtime: block '{}' not found in function '{}' (available: {})",
+                    current,
+                    function.name,
+                    names.join(", ")
+                )
+            })?;
+
+            match self.run_block(module, block)? {
+                Flow::Jump(target) => current = target,
+                Flow::Return(value) => return Ok(value),
+                Flow::Next => {
+                    let is_last = function
+                        .blocks
+                        .last()
+                        .map(|last| last.name == block.name)
+                        .unwrap_or(false);
+
+                    if is_last {
+                        return Ok(None);
+                    }
+
+                    return Err(format!(
+                        "Runtime: block '{}' in function '{}' ends without a terminator",
+                        block.name, function.name
+                    ));
+                }
             }
         }
     }
 
-    fn run_block(&mut self, block: &Block) -> Result<Option<String>, String> {
+    fn run_block(&mut self, module: &Module, block: &Block) -> Result<Flow, String> {
         for instruction in &block.instructions {
+            self.tick()?;
+
             match instruction {
                 Instruction::LoadConst { destination, value } => {
                     self.temporaries.insert(destination.clone(), value.clone());
                 }
 
                 Instruction::LoadVariable { destination, name } => {
-                    let value = self.get_variable(name)?.clone();
+                    let value =
+                        self.variables.get(name).cloned().ok_or_else(|| {
+                            format!("Runtime: variable '{}' is not defined", name)
+                        })?;
+
                     self.temporaries.insert(destination.clone(), value);
                 }
 
                 Instruction::StoreVariable { name, source } => {
-                    let value = self.get_temporary(source)?.clone();
+                    let value = self.temp(source)?.clone();
                     self.variables.insert(name.clone(), value);
                 }
 
@@ -72,73 +244,35 @@ impl Interpreter {
                     left,
                     right,
                 } => {
-                    let result = self
-                        .get_int(left)?
-                        .checked_add(self.get_int(right)?)
-                        .ok_or_else(|| "Runtime: integer overflow in addition".to_string())?;
-                    self.store_integer(destination, result);
+                    self.arith(Arith::Add, destination, left, right)?;
                 }
-
                 Instruction::Subtract {
                     destination,
                     left,
                     right,
                 } => {
-                    let result = self
-                        .get_int(left)?
-                        .checked_sub(self.get_int(right)?)
-                        .ok_or_else(|| "Runtime: integer overflow in subtraction".to_string())?;
-                    self.store_integer(destination, result);
+                    self.arith(Arith::Subtract, destination, left, right)?;
                 }
-
                 Instruction::Multiply {
                     destination,
                     left,
                     right,
                 } => {
-                    let result = self
-                        .get_int(left)?
-                        .checked_mul(self.get_int(right)?)
-                        .ok_or_else(|| "Runtime: integer overflow in multiplication".to_string())?;
-                    self.store_integer(destination, result);
+                    self.arith(Arith::Multiply, destination, left, right)?;
                 }
-
                 Instruction::Divide {
                     destination,
                     left,
                     right,
                 } => {
-                    let a = self.get_int(left)?;
-                    let b = self.get_int(right)?;
-
-                    if b == 0 {
-                        return Err("Runtime: division by zero".to_string());
-                    }
-
-                    let result = a
-                        .checked_div(b)
-                        .ok_or_else(|| "Runtime: integer overflow in division".to_string())?;
-
-                    self.store_integer(destination, result);
+                    self.arith(Arith::Divide, destination, left, right)?;
                 }
-
                 Instruction::Modulo {
                     destination,
                     left,
                     right,
                 } => {
-                    let a = self.get_int(left)?;
-                    let b = self.get_int(right)?;
-
-                    if b == 0 {
-                        return Err("Runtime: modulo by zero".to_string());
-                    }
-
-                    let result = a
-                        .checked_rem(b)
-                        .ok_or_else(|| "Runtime: integer overflow in modulo".to_string())?;
-
-                    self.store_integer(destination, result);
+                    self.arith(Arith::Modulo, destination, left, right)?;
                 }
 
                 Instruction::Equal {
@@ -146,57 +280,42 @@ impl Interpreter {
                     left,
                     right,
                 } => {
-                    let result =
-                        values_equal(self.get_temporary(left)?, self.get_temporary(right)?);
-
-                    self.store_boolean(destination, result);
+                    self.equality(false, destination, left, right)?;
                 }
-
                 Instruction::NotEqual {
                     destination,
                     left,
                     right,
                 } => {
-                    let result =
-                        !values_equal(self.get_temporary(left)?, self.get_temporary(right)?);
-
-                    self.store_boolean(destination, result);
+                    self.equality(true, destination, left, right)?;
                 }
-
                 Instruction::Less {
                     destination,
                     left,
                     right,
                 } => {
-                    let result = self.get_int(left)? < self.get_int(right)?;
-                    self.store_boolean(destination, result);
+                    self.compare(Cmp::Less, destination, left, right)?;
                 }
-
                 Instruction::LessEqual {
                     destination,
                     left,
                     right,
                 } => {
-                    let result = self.get_int(left)? <= self.get_int(right)?;
-                    self.store_boolean(destination, result);
+                    self.compare(Cmp::LessEqual, destination, left, right)?;
                 }
-
                 Instruction::Greater {
                     destination,
                     left,
                     right,
                 } => {
-                    let result = self.get_int(left)? > self.get_int(right)?;
-                    self.store_boolean(destination, result);
+                    self.compare(Cmp::Greater, destination, left, right)?;
                 }
-
                 Instruction::GreaterEqual {
                     destination,
                     left,
                     right,
                 } => {
-                    let result = self.get_int(left)? >= self.get_int(right)?;
-                    self.store_boolean(destination, result);
+                    self.compare(Cmp::GreaterEqual, destination, left, right)?;
                 }
 
                 Instruction::And {
@@ -204,25 +323,28 @@ impl Interpreter {
                     left,
                     right,
                 } => {
-                    let result = self.get_bool(left)? && self.get_bool(right)?;
-                    self.store_boolean(destination, result);
+                    let a = self.get_bool(left, "&&")?;
+                    let b = self.get_bool(right, "&&")?;
+                    self.temporaries
+                        .insert(destination.clone(), Value::Boolean(a && b));
                 }
-
                 Instruction::Or {
                     destination,
                     left,
                     right,
                 } => {
-                    let result = self.get_bool(left)? || self.get_bool(right)?;
-                    self.store_boolean(destination, result);
+                    let a = self.get_bool(left, "||")?;
+                    let b = self.get_bool(right, "||")?;
+                    self.temporaries
+                        .insert(destination.clone(), Value::Boolean(a || b));
                 }
-
                 Instruction::Not {
                     destination,
                     operand,
                 } => {
-                    let result = !self.get_bool(operand)?;
-                    self.store_boolean(destination, result);
+                    let value = self.get_bool(operand, "!")?;
+                    self.temporaries
+                        .insert(destination.clone(), Value::Boolean(!value));
                 }
 
                 Instruction::Call {
@@ -230,29 +352,32 @@ impl Interpreter {
                     callee,
                     arguments,
                 } => {
-                    match callee.as_str() {
-                        "print" | "println" => {
-                            let mut output = Vec::new();
+                    let mut values = Vec::with_capacity(arguments.len());
 
-                            for argument in arguments {
-                                output.push(self.display_value(self.get_temporary(argument)?));
-                            }
-
-                            println!("{}", output.join(" "));
-                        }
-
-                        other => {
-                            return Err(format!("Runtime: unsupported function call '{}'", other));
-                        }
+                    // Evaluate arguments in the caller's frame before entering
+                    // the callee and replacing its local state.
+                    for argument in arguments {
+                        values.push(self.temp(argument)?.clone());
                     }
 
-                    if let Some(destination) = destination {
-                        self.temporaries.insert(destination.clone(), Value::Null);
+                    let result = match callee.as_str() {
+                        "print" | "println" => {
+                            self.builtin_print(&values);
+                            Some(Value::Null)
+                        }
+                        _ => Some(
+                            self.call_user(module, callee, values)?
+                                .unwrap_or(Value::Null),
+                        ),
+                    };
+
+                    if let (Some(name), Some(value)) = (destination, result) {
+                        self.temporaries.insert(name.clone(), value);
                     }
                 }
 
                 Instruction::Jump { target } => {
-                    return Ok(Some(target.clone()));
+                    return Ok(Flow::Jump(target.clone()));
                 }
 
                 Instruction::Branch {
@@ -260,89 +385,681 @@ impl Interpreter {
                     then_block,
                     else_block,
                 } => {
-                    if self.get_bool(condition)? {
-                        return Ok(Some(then_block.clone()));
+                    let target = if self.get_bool(condition, "branch condition")? {
+                        then_block
                     } else {
-                        return Ok(Some(else_block.clone()));
-                    }
+                        else_block
+                    };
+
+                    return Ok(Flow::Jump(target.clone()));
                 }
 
                 Instruction::Return { value } => {
-                    if let Some(value) = value {
-                        // Validate that the returned temporary exists.
-                        self.get_temporary(value)?;
-                    }
+                    let result = match value {
+                        Some(name) => Some(self.temp(name)?.clone()),
+                        None => None,
+                    };
 
-                    return Ok(None);
+                    return Ok(Flow::Return(result));
                 }
             }
         }
 
-        Ok(None)
+        Ok(Flow::Next)
     }
 
-    fn get_variable(&self, name: &str) -> Result<&Value, String> {
-        self.variables
-            .get(name)
-            .ok_or_else(|| format!("Runtime: variable '{}' not found", name))
+    fn call_user(
+        &mut self,
+        module: &Module,
+        callee: &str,
+        arguments: Vec<Value>,
+    ) -> Result<Option<Value>, String> {
+        let function = module
+            .functions
+            .iter()
+            .find(|function| function.name == callee)
+            .cloned()
+            .ok_or_else(|| format!("Runtime: unknown function '{}'", callee))?;
+
+        if arguments.len() != function.parameters.len() {
+            return Err(format!(
+                "Runtime: function '{}' expects {} argument(s), received {}",
+                callee,
+                function.parameters.len(),
+                arguments.len()
+            ));
+        }
+
+        if self.depth >= MAX_CALL_DEPTH {
+            return Err(format!(
+                "Runtime: call depth limit ({}) exceeded in '{}'",
+                MAX_CALL_DEPTH, callee
+            ));
+        }
+
+        // Each function receives its own variables and temporaries.
+        // The caller's frame is restored whether the call succeeds or fails.
+        let saved_variables = std::mem::take(&mut self.variables);
+        let saved_temporaries = std::mem::take(&mut self.temporaries);
+
+        self.depth += 1;
+        let result = self.run_function(module, &function, arguments);
+        self.depth -= 1;
+
+        self.variables = saved_variables;
+        self.temporaries = saved_temporaries;
+
+        result
     }
 
-    fn get_temporary(&self, name: &str) -> Result<&Value, String> {
-        self.temporaries
-            .get(name)
-            .ok_or_else(|| format!("Runtime: temporary '{}' not found", name))
-    }
+    fn builtin_print(&mut self, arguments: &[Value]) {
+        let line = arguments
+            .iter()
+            .map(display_value)
+            .collect::<Vec<_>>()
+            .join(" ");
 
-    fn get_int(&self, name: &str) -> Result<i64, String> {
-        match self.get_temporary(name)? {
-            Value::Integer(value) => Ok(*value),
-            other => Err(format!(
-                "Runtime: expected integer in '{}', found {:?}",
-                name, other
-            )),
+        match &mut self.output {
+            Some(buffer) => {
+                buffer.push_str(&line);
+                buffer.push('\n');
+            }
+            None => println!("{line}"),
         }
     }
 
-    fn get_bool(&self, name: &str) -> Result<bool, String> {
-        match self.get_temporary(name)? {
+    fn tick(&mut self) -> Result<(), String> {
+        self.steps = self.steps.saturating_add(1);
+
+        if let Some(limit) = self.step_limit {
+            if self.steps > limit {
+                return Err(format!(
+                    "Runtime: step limit of {} instructions exceeded",
+                    limit
+                ));
+            }
+        }
+
+        Ok(())
+    }
+
+    fn temp(&self, name: &str) -> Result<&Value, String> {
+        self.temporaries
+            .get(name)
+            .ok_or_else(|| format!("Runtime: temporary '{}' has no value", name))
+    }
+
+    fn get_bool(&self, name: &str, context: &str) -> Result<bool, String> {
+        match self.temp(name)? {
             Value::Boolean(value) => Ok(*value),
             other => Err(format!(
-                "Runtime: expected Boolean in '{}', found {:?}",
-                name, other
+                "Runtime: {} expects a boolean, found {}",
+                context,
+                type_name(other)
             )),
         }
     }
 
-    fn store_integer(&mut self, destination: &str, value: i64) {
-        self.temporaries
-            .insert(destination.to_string(), Value::Integer(value));
+    fn arith(
+        &mut self,
+        op: Arith,
+        destination: &str,
+        left: &str,
+        right: &str,
+    ) -> Result<(), String> {
+        let result = arithmetic(op, self.temp(left)?, self.temp(right)?)?;
+        self.temporaries.insert(destination.to_string(), result);
+        Ok(())
     }
 
-    fn store_boolean(&mut self, destination: &str, value: bool) {
+    fn compare(
+        &mut self,
+        op: Cmp,
+        destination: &str,
+        left: &str,
+        right: &str,
+    ) -> Result<(), String> {
+        let order = ordering(self.temp(left)?, self.temp(right)?)?;
+
+        let result = match op {
+            Cmp::Less => order == Ordering::Less,
+            Cmp::LessEqual => order != Ordering::Greater,
+            Cmp::Greater => order == Ordering::Greater,
+            Cmp::GreaterEqual => order != Ordering::Less,
+        };
+
         self.temporaries
-            .insert(destination.to_string(), Value::Boolean(value));
+            .insert(destination.to_string(), Value::Boolean(result));
+
+        Ok(())
     }
 
-    fn display_value(&self, value: &Value) -> String {
-        match value {
-            Value::Integer(value) => value.to_string(),
-            Value::Float(value) => value.to_string(),
-            Value::Boolean(value) => value.to_string(),
-            Value::Character(value) => value.to_string(),
-            Value::String(value) => value.clone(),
-            Value::Null => "null".to_string(),
-        }
+    fn equality(
+        &mut self,
+        negate: bool,
+        destination: &str,
+        left: &str,
+        right: &str,
+    ) -> Result<(), String> {
+        let equal = equals(self.temp(left)?, self.temp(right)?)?;
+
+        self.temporaries
+            .insert(destination.to_string(), Value::Boolean(equal != negate));
+
+        Ok(())
     }
 }
 
-fn values_equal(left: &Value, right: &Value) -> bool {
-    match (left, right) {
-        (Value::Integer(a), Value::Integer(b)) => a == b,
-        (Value::Float(a), Value::Float(b)) => a == b,
-        (Value::Boolean(a), Value::Boolean(b)) => a == b,
-        (Value::Character(a), Value::Character(b)) => a == b,
-        (Value::String(a), Value::String(b)) => a == b,
-        (Value::Null, Value::Null) => true,
-        _ => false,
+fn type_name(value: &Value) -> &'static str {
+    match value {
+        Value::Integer(_) => "integer",
+        Value::Float(_) => "float",
+        Value::Boolean(_) => "boolean",
+        Value::Character(_) => "character",
+        Value::String(_) => "string",
+        Value::Null => "null",
+    }
+}
+
+fn arithmetic(op: Arith, a: &Value, b: &Value) -> Result<Value, String> {
+    match (a, b) {
+        (Value::Integer(x), Value::Integer(y)) => {
+            let result = match op {
+                Arith::Add => x.checked_add(*y),
+                Arith::Subtract => x.checked_sub(*y),
+                Arith::Multiply => x.checked_mul(*y),
+                Arith::Divide => {
+                    if *y == 0 {
+                        return Err("Runtime: division by zero".to_string());
+                    }
+                    x.checked_div(*y)
+                }
+                Arith::Modulo => {
+                    if *y == 0 {
+                        return Err("Runtime: modulo by zero".to_string());
+                    }
+                    x.checked_rem(*y)
+                }
+            };
+
+            result.map(Value::Integer).ok_or_else(|| {
+                format!("Runtime: integer overflow in '{} {} {}'", x, op.symbol(), y)
+            })
+        }
+
+        (Value::Float(x), Value::Float(y)) => {
+            if matches!(op, Arith::Divide | Arith::Modulo) && *y == 0.0 {
+                return Err(format!("Runtime: {} by zero", op.symbol()));
+            }
+
+            let result = match op {
+                Arith::Add => x + y,
+                Arith::Subtract => x - y,
+                Arith::Multiply => x * y,
+                Arith::Divide => x / y,
+                Arith::Modulo => x % y,
+            };
+
+            Ok(Value::Float(result))
+        }
+
+        _ => Err(format!(
+            "Runtime: cannot apply '{}' to {} and {}",
+            op.symbol(),
+            type_name(a),
+            type_name(b)
+        )),
+    }
+}
+
+fn ordering(a: &Value, b: &Value) -> Result<Ordering, String> {
+    match (a, b) {
+        (Value::Integer(x), Value::Integer(y)) => Ok(x.cmp(y)),
+        (Value::Float(x), Value::Float(y)) => x
+            .partial_cmp(y)
+            .ok_or_else(|| "Runtime: cannot order NaN".to_string()),
+        (Value::Character(x), Value::Character(y)) => Ok(x.cmp(y)),
+        (Value::String(x), Value::String(y)) => Ok(x.cmp(y)),
+        _ => Err(format!(
+            "Runtime: cannot order {} and {}",
+            type_name(a),
+            type_name(b)
+        )),
+    }
+}
+
+fn equals(a: &Value, b: &Value) -> Result<bool, String> {
+    match (a, b) {
+        (Value::Integer(x), Value::Integer(y)) => Ok(x == y),
+        (Value::Float(x), Value::Float(y)) => Ok(x == y),
+        (Value::Boolean(x), Value::Boolean(y)) => Ok(x == y),
+        (Value::Character(x), Value::Character(y)) => Ok(x == y),
+        (Value::String(x), Value::String(y)) => Ok(x == y),
+        (Value::Null, Value::Null) => Ok(true),
+        _ => Err(format!(
+            "Runtime: cannot compare {} with {}",
+            type_name(a),
+            type_name(b)
+        )),
+    }
+}
+
+fn display_value(value: &Value) -> String {
+    match value {
+        Value::Integer(value) => value.to_string(),
+        Value::Float(value) => format!("{:?}", value),
+        Value::Boolean(value) => value.to_string(),
+        Value::Character(value) => value.to_string(),
+        Value::String(value) => value.clone(),
+        Value::Null => "null".to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Interpreter;
+    use crate::sir::{Block, Function, Instruction, Module, Value};
+
+    fn make_block(name: &str, instructions: Vec<Instruction>) -> Block {
+        let mut block = Block::new(name);
+        for instruction in instructions {
+            block.push(instruction);
+        }
+        block
+    }
+
+    fn make_function(name: &str, parameters: &[&str], blocks: Vec<Block>) -> Function {
+        let mut function = Function::new(
+            name,
+            parameters
+                .iter()
+                .map(|parameter| (*parameter).to_string())
+                .collect(),
+        );
+
+        for block in blocks {
+            function.add_block(block);
+        }
+
+        function
+    }
+
+    fn run_and_capture(module: &Module) -> String {
+        let mut interpreter = Interpreter::capturing();
+        interpreter
+            .run_module(module)
+            .expect("module should execute");
+        interpreter.take_output()
+    }
+
+    #[test]
+    fn function_receives_argument_and_returns_value() {
+        let double = make_function(
+            "double",
+            &["x"],
+            vec![make_block(
+                "entry",
+                vec![
+                    Instruction::LoadVariable {
+                        destination: "x_value".into(),
+                        name: "x".into(),
+                    },
+                    Instruction::LoadConst {
+                        destination: "two".into(),
+                        value: Value::Integer(2),
+                    },
+                    Instruction::Multiply {
+                        destination: "result".into(),
+                        left: "x_value".into(),
+                        right: "two".into(),
+                    },
+                    Instruction::Return {
+                        value: Some("result".into()),
+                    },
+                ],
+            )],
+        );
+
+        let main = make_function(
+            "main",
+            &[],
+            vec![make_block(
+                "entry",
+                vec![
+                    Instruction::LoadConst {
+                        destination: "argument".into(),
+                        value: Value::Integer(21),
+                    },
+                    Instruction::Call {
+                        destination: Some("answer".into()),
+                        callee: "double".into(),
+                        arguments: vec!["argument".into()],
+                    },
+                    Instruction::Call {
+                        destination: None,
+                        callee: "println".into(),
+                        arguments: vec!["answer".into()],
+                    },
+                    Instruction::Return { value: None },
+                ],
+            )],
+        );
+
+        let mut module = Module::new("function_test");
+        module.add_function(main);
+        module.add_function(double);
+
+        assert_eq!(run_and_capture(&module), "42\n");
+    }
+
+    #[test]
+    fn nested_function_calls_return_correct_value() {
+        let increment = make_function(
+            "increment",
+            &["x"],
+            vec![make_block(
+                "entry",
+                vec![
+                    Instruction::LoadVariable {
+                        destination: "x_value".into(),
+                        name: "x".into(),
+                    },
+                    Instruction::LoadConst {
+                        destination: "one".into(),
+                        value: Value::Integer(1),
+                    },
+                    Instruction::Add {
+                        destination: "result".into(),
+                        left: "x_value".into(),
+                        right: "one".into(),
+                    },
+                    Instruction::Return {
+                        value: Some("result".into()),
+                    },
+                ],
+            )],
+        );
+
+        let twice = make_function(
+            "twice",
+            &["x"],
+            vec![make_block(
+                "entry",
+                vec![
+                    Instruction::LoadVariable {
+                        destination: "input".into(),
+                        name: "x".into(),
+                    },
+                    Instruction::Call {
+                        destination: Some("first".into()),
+                        callee: "increment".into(),
+                        arguments: vec!["input".into()],
+                    },
+                    Instruction::Call {
+                        destination: Some("second".into()),
+                        callee: "increment".into(),
+                        arguments: vec!["first".into()],
+                    },
+                    Instruction::Return {
+                        value: Some("second".into()),
+                    },
+                ],
+            )],
+        );
+
+        let main = make_function(
+            "main",
+            &[],
+            vec![make_block(
+                "entry",
+                vec![
+                    Instruction::LoadConst {
+                        destination: "four".into(),
+                        value: Value::Integer(4),
+                    },
+                    Instruction::Call {
+                        destination: Some("answer".into()),
+                        callee: "twice".into(),
+                        arguments: vec!["four".into()],
+                    },
+                    Instruction::Call {
+                        destination: None,
+                        callee: "println".into(),
+                        arguments: vec!["answer".into()],
+                    },
+                    Instruction::Return { value: None },
+                ],
+            )],
+        );
+
+        let mut module = Module::new("nested_calls");
+        module.add_function(main);
+        module.add_function(twice);
+        module.add_function(increment);
+
+        assert_eq!(run_and_capture(&module), "6\n");
+    }
+
+    #[test]
+    fn called_function_does_not_overwrite_caller_frame() {
+        let mutate = make_function(
+            "mutate",
+            &["value"],
+            vec![make_block(
+                "entry",
+                vec![
+                    Instruction::LoadConst {
+                        destination: "replacement".into(),
+                        value: Value::Integer(99),
+                    },
+                    Instruction::StoreVariable {
+                        name: "value".into(),
+                        source: "replacement".into(),
+                    },
+                    Instruction::Return { value: None },
+                ],
+            )],
+        );
+
+        let main = make_function(
+            "main",
+            &[],
+            vec![make_block(
+                "entry",
+                vec![
+                    Instruction::LoadConst {
+                        destination: "ten".into(),
+                        value: Value::Integer(10),
+                    },
+                    Instruction::StoreVariable {
+                        name: "value".into(),
+                        source: "ten".into(),
+                    },
+                    Instruction::Call {
+                        destination: None,
+                        callee: "mutate".into(),
+                        arguments: vec!["ten".into()],
+                    },
+                    Instruction::LoadVariable {
+                        destination: "after_call".into(),
+                        name: "value".into(),
+                    },
+                    Instruction::Call {
+                        destination: None,
+                        callee: "println".into(),
+                        arguments: vec!["after_call".into()],
+                    },
+                    Instruction::Return { value: None },
+                ],
+            )],
+        );
+
+        let mut module = Module::new("frame_isolation");
+        module.add_function(main);
+        module.add_function(mutate);
+
+        assert_eq!(run_and_capture(&module), "10\n");
+    }
+
+    #[test]
+    fn recursive_function_calls_work() {
+        let countdown = make_function(
+            "countdown",
+            &["n"],
+            vec![
+                make_block(
+                    "entry",
+                    vec![
+                        Instruction::LoadVariable {
+                            destination: "current".into(),
+                            name: "n".into(),
+                        },
+                        Instruction::LoadConst {
+                            destination: "zero".into(),
+                            value: Value::Integer(0),
+                        },
+                        Instruction::Greater {
+                            destination: "positive".into(),
+                            left: "current".into(),
+                            right: "zero".into(),
+                        },
+                        Instruction::Branch {
+                            condition: "positive".into(),
+                            then_block: "recurse".into(),
+                            else_block: "base".into(),
+                        },
+                    ],
+                ),
+                make_block(
+                    "recurse",
+                    vec![
+                        Instruction::LoadConst {
+                            destination: "one".into(),
+                            value: Value::Integer(1),
+                        },
+                        Instruction::Subtract {
+                            destination: "next".into(),
+                            left: "current".into(),
+                            right: "one".into(),
+                        },
+                        Instruction::Call {
+                            destination: Some("recursive_result".into()),
+                            callee: "countdown".into(),
+                            arguments: vec!["next".into()],
+                        },
+                        Instruction::Return {
+                            value: Some("recursive_result".into()),
+                        },
+                    ],
+                ),
+                make_block(
+                    "base",
+                    vec![Instruction::Return {
+                        value: Some("current".into()),
+                    }],
+                ),
+            ],
+        );
+
+        let main = make_function(
+            "main",
+            &[],
+            vec![make_block(
+                "entry",
+                vec![
+                    Instruction::LoadConst {
+                        destination: "five".into(),
+                        value: Value::Integer(5),
+                    },
+                    Instruction::Call {
+                        destination: Some("answer".into()),
+                        callee: "countdown".into(),
+                        arguments: vec!["five".into()],
+                    },
+                    Instruction::Call {
+                        destination: None,
+                        callee: "println".into(),
+                        arguments: vec!["answer".into()],
+                    },
+                    Instruction::Return { value: None },
+                ],
+            )],
+        );
+
+        let mut module = Module::new("recursion");
+        module.add_function(main);
+        module.add_function(countdown);
+
+        assert_eq!(run_and_capture(&module), "0\n");
+    }
+
+    #[test]
+    fn incorrect_function_argument_count_returns_error() {
+        let identity = make_function(
+            "identity",
+            &["value"],
+            vec![make_block(
+                "entry",
+                vec![Instruction::Return {
+                    value: Some("value".into()),
+                }],
+            )],
+        );
+
+        let main = make_function(
+            "main",
+            &[],
+            vec![make_block(
+                "entry",
+                vec![
+                    Instruction::Call {
+                        destination: None,
+                        callee: "identity".into(),
+                        arguments: vec![],
+                    },
+                    Instruction::Return { value: None },
+                ],
+            )],
+        );
+
+        let mut module = Module::new("arity_error");
+        module.add_function(main);
+        module.add_function(identity);
+
+        let mut interpreter = Interpreter::capturing();
+        let error = interpreter.run_module(&module).unwrap_err();
+
+        assert!(error.contains("identity"), "Unexpected error: {error}");
+        assert!(error.contains("argument"), "Unexpected error: {error}");
+    }
+
+    #[test]
+    fn unknown_function_returns_error() {
+        let main = make_function(
+            "main",
+            &[],
+            vec![make_block(
+                "entry",
+                vec![
+                    Instruction::Call {
+                        destination: None,
+                        callee: "missing_function".into(),
+                        arguments: vec![],
+                    },
+                    Instruction::Return { value: None },
+                ],
+            )],
+        );
+
+        let mut module = Module::new("unknown_function");
+        module.add_function(main);
+
+        let mut interpreter = Interpreter::capturing();
+        let error = interpreter.run_module(&module).unwrap_err();
+
+        assert!(
+            error.contains("missing_function"),
+            "Unexpected error: {error}"
+        );
     }
 }
