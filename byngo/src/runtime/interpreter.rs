@@ -600,6 +600,15 @@ fn arithmetic(op: Arith, a: &Value, b: &Value) -> Result<Value, String> {
                 Arith::Modulo => x % y,
             };
 
+            if !result.is_finite() {
+                return Err(format!(
+                    "Runtime: non-finite floating-point result in '{} {} {}'",
+                    x,
+                    op.symbol(),
+                    y
+                ));
+            }
+
             Ok(Value::Float(result))
         }
 
@@ -1061,5 +1070,53 @@ mod tests {
             error.contains("missing_function"),
             "Unexpected error: {error}"
         );
+    }
+}
+
+#[cfg(test)]
+mod arithmetic_hardening_tests {
+    use super::{Arith, arithmetic, equals, ordering};
+    use crate::sir::Value;
+
+    #[test]
+    fn integer_addition_overflow_returns_error() {
+        let result = arithmetic(Arith::Add, &Value::Integer(i64::MAX), &Value::Integer(1));
+
+        assert!(result.unwrap_err().contains("overflow"));
+    }
+
+    #[test]
+    fn integer_division_by_zero_returns_error() {
+        let result = arithmetic(Arith::Divide, &Value::Integer(10), &Value::Integer(0));
+
+        assert!(result.unwrap_err().contains("division by zero"));
+    }
+
+    #[test]
+    fn integer_modulo_by_zero_returns_error() {
+        let result = arithmetic(Arith::Modulo, &Value::Integer(10), &Value::Integer(0));
+
+        assert!(result.unwrap_err().contains("modulo by zero"));
+    }
+
+    #[test]
+    fn floating_point_overflow_returns_error() {
+        let result = arithmetic(Arith::Multiply, &Value::Float(f64::MAX), &Value::Float(2.0));
+
+        assert!(result.is_err(), "Expected non-finite result to be rejected");
+    }
+
+    #[test]
+    fn nan_cannot_be_ordered() {
+        let result = ordering(&Value::Float(f64::NAN), &Value::Float(1.0));
+
+        assert!(result.unwrap_err().contains("NaN"));
+    }
+
+    #[test]
+    fn equality_rejects_incompatible_types() {
+        let result = equals(&Value::Integer(1), &Value::String("1".to_string()));
+
+        assert!(result.is_err());
     }
 }
