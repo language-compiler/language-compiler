@@ -1,0 +1,24 @@
+# Rust build output
+**/target/
+
+# Rust and native build artifacts
+**/*.rs.bk
+**/*.rlib
+**/*.rmeta
+**/*.o
+**/*.a
+**/*.so
+**/*.dylib
+**/*.dll
+**/*.exe
+
+# Editor and operating-system files
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+
+# Temporary files
+*.tmp
+*.temp
