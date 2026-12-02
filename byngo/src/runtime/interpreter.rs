@@ -588,6 +588,15 @@ fn arithmetic(op: Arith, a: &Value, b: &Value) -> Result<Value, String> {
         }
 
         (Value::Float(x), Value::Float(y)) => {
+            if !x.is_finite() || !y.is_finite() {
+                return Err(format!(
+                    "Runtime: non-finite floating-point operand in '{} {} {}'",
+                    x,
+                    op.symbol(),
+                    y
+                ));
+            }
+
             if matches!(op, Arith::Divide | Arith::Modulo) && *y == 0.0 {
                 return Err(format!("Runtime: {} by zero", op.symbol()));
             }
@@ -1118,5 +1127,55 @@ mod arithmetic_hardening_tests {
         let result = equals(&Value::Integer(1), &Value::String("1".to_string()));
 
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn normal_float_addition_returns_float() {
+        let result = arithmetic(Arith::Add, &Value::Float(1.5), &Value::Float(2.5));
+
+        assert!(matches!(result, Ok(Value::Float(value)) if value == 4.0));
+    }
+
+    #[test]
+    fn normal_float_division_returns_float() {
+        let result = arithmetic(Arith::Divide, &Value::Float(9.0), &Value::Float(2.0));
+
+        assert!(matches!(result, Ok(Value::Float(value)) if value == 4.5));
+    }
+
+    #[test]
+    fn float_division_by_zero_returns_error() {
+        let result = arithmetic(Arith::Divide, &Value::Float(10.0), &Value::Float(0.0));
+
+        assert!(result.unwrap_err().contains("by zero"));
+    }
+
+    #[test]
+    fn float_modulo_by_zero_returns_error() {
+        let result = arithmetic(Arith::Modulo, &Value::Float(10.0), &Value::Float(0.0));
+
+        assert!(result.unwrap_err().contains("by zero"));
+    }
+
+    #[test]
+    fn nan_operand_cannot_produce_arithmetic_result() {
+        let result = arithmetic(Arith::Add, &Value::Float(f64::NAN), &Value::Float(1.0));
+
+        assert!(
+            result
+                .unwrap_err()
+                .contains("non-finite floating-point operand")
+        );
+    }
+
+    #[test]
+    fn infinite_operand_cannot_produce_arithmetic_result() {
+        let result = arithmetic(Arith::Add, &Value::Float(f64::INFINITY), &Value::Float(1.0));
+
+        assert!(
+            result
+                .unwrap_err()
+                .contains("non-finite floating-point operand")
+        );
     }
 }
