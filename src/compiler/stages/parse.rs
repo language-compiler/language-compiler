@@ -9,10 +9,7 @@ impl CompilerStage for ParseStage {
         "Parsing"
     }
 
-    fn run(
-        &mut self,
-        _context: &mut CompilerContext,
-    ) -> CompilerResult<()> {
+    fn run(&mut self, _context: &mut CompilerContext) -> CompilerResult<()> {
         println!("Parsing...");
         Ok(())
     }

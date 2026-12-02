@@ -11,12 +11,10 @@ pub struct OperatorScanner;
 
 impl OperatorScanner {
     pub fn can_scan(ch: char) -> bool {
-     matches!(
-        ch,
-        '+' | '-' | '*' | '/' | '%' |
-        '=' | '!' | '<' | '>' |
-        '&' | '|' | '.'
-     )
+        matches!(
+            ch,
+            '+' | '-' | '*' | '/' | '%' | '=' | '!' | '<' | '>' | '&' | '|' | '.'
+        )
     }
 
     pub fn scan(cursor: &mut Cursor) -> CompilerResult<Token> {
@@ -25,7 +23,6 @@ impl OperatorScanner {
         let ch = cursor.advance().unwrap();
 
         let (kind, lexeme) = match ch {
-
             '+' => {
                 if cursor.peek() == Some('=') {
                     cursor.advance();
@@ -140,21 +137,14 @@ impl OperatorScanner {
             }
 
             _ => {
-                return Err(
-                    CompilerError::lexer(format!(
-                        "unknown operator '{}'",
-                        ch
-                    ))
-                );
+                return Err(CompilerError::lexer(format!("unknown operator '{}'", ch)));
             }
         };
 
-        Ok(
-            Token::new(
-                kind,
-                lexeme,
-                Span::new(start, cursor.location()),
-            )
-        )
+        Ok(Token::new(
+            kind,
+            lexeme,
+            Span::new(start, cursor.location()),
+        ))
     }
 }

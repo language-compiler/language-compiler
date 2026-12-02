@@ -14,28 +14,21 @@ impl SymbolTable {
         }
     }
 
-    pub fn insert(
-      &mut self,
-      symbol: Symbol,
-    ) -> Result<(), String> {
+    pub fn insert(&mut self, symbol: Symbol) -> Result<(), String> {
+        if self.symbols.contains_key(&symbol.name) {
+            return Err(format!("Symbol '{}' already exists.", symbol.name));
+        }
 
-     if self.symbols.contains_key(&symbol.name) {
-        return Err(format!(
-            "Symbol '{}' already exists.",
-            symbol.name
-        ));
-     }
-
-     self.symbols.insert(
-        symbol.name.clone(),
-        symbol,
-     );
-
-     Ok(())
+        self.symbols.insert(symbol.name.clone(), symbol);
+        Ok(())
     }
 
     pub fn get(&self, name: &str) -> Option<&Symbol> {
         self.symbols.get(name)
+    }
+
+    pub fn get_mut(&mut self, name: &str) -> Option<&mut Symbol> {
+        self.symbols.get_mut(name)
     }
 
     pub fn contains(&self, name: &str) -> bool {
@@ -50,9 +43,7 @@ impl SymbolTable {
         self.symbols.is_empty()
     }
 
-    pub fn iter(
-        &self,
-    ) -> impl Iterator<Item = (&String, &Symbol)> {
+    pub fn iter(&self) -> impl Iterator<Item = (&String, &Symbol)> {
         self.symbols.iter()
     }
 }

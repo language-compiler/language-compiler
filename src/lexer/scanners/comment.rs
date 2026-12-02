@@ -30,11 +30,7 @@ impl CommentScanner {
 
         let end = cursor.location();
 
-        Ok(Token::new(
-            TokenKind::Comment,
-            text,
-            Span::new(start, end),
-        ))
+        Ok(Token::new(TokenKind::Comment, text, Span::new(start, end)))
     }
 
     /// Scan a block comment beginning with "/*".
@@ -49,9 +45,7 @@ impl CommentScanner {
         loop {
             match cursor.peek() {
                 None => {
-                    return Err(CompilerError::lexer(
-                        "Unterminated block comment",
-                    ));
+                    return Err(CompilerError::lexer("Unterminated block comment"));
                 }
 
                 Some('*') if cursor.peek_next() == Some('/') => {
@@ -68,10 +62,6 @@ impl CommentScanner {
 
         let end = cursor.location();
 
-        Ok(Token::new(
-            TokenKind::Comment,
-            text,
-            Span::new(start, end),
-        ))
+        Ok(Token::new(TokenKind::Comment, text, Span::new(start, end)))
     }
 }

@@ -1,19 +1,15 @@
-use crate::ast::{
-    Expression,
-    Block,
-};
+use crate::ast::{Block, Expression};
 
 #[derive(Debug, Clone)]
 pub enum Statement {
-
     Let {
         name: String,
         value: Expression,
     },
 
     Assign {
-    name: String,
-    value: Expression,
+        name: String,
+        value: Expression,
     },
 
     Return(Expression),

@@ -34,6 +34,10 @@ impl CompilerError {
         Self::new(format!("Semantic: {}", message.into()))
     }
 
+    pub fn runtime(message: impl Into<String>) -> Self {
+        Self::new(format!("Runtime: {}", message.into()))
+    }
+
     pub fn io(message: impl Into<String>) -> Self {
         Self::new(format!("I/O: {}", message.into()))
     }

@@ -23,7 +23,6 @@ impl NumberScanner {
             text.push(cursor.advance().unwrap());
 
             match cursor.peek() {
-
                 Some('x') | Some('X') => {
                     text.push(cursor.advance().unwrap());
 
@@ -95,9 +94,11 @@ impl NumberScanner {
         // ---------- float ----------
 
         if cursor.peek() == Some('.') {
-
-            if cursor.peek_next().map(|c| c.is_ascii_digit()).unwrap_or(false) {
-
+            if cursor
+                .peek_next()
+                .map(|c| c.is_ascii_digit())
+                .unwrap_or(false)
+            {
                 kind = TokenKind::Float;
 
                 text.push(cursor.advance().unwrap());
@@ -115,7 +116,6 @@ impl NumberScanner {
         // ---------- exponent ----------
 
         if matches!(cursor.peek(), Some('e') | Some('E')) {
-
             kind = TokenKind::Float;
 
             text.push(cursor.advance().unwrap());
@@ -127,7 +127,6 @@ impl NumberScanner {
             let mut digits = 0;
 
             while let Some(ch) = cursor.peek() {
-
                 if ch.is_ascii_digit() {
                     digits += 1;
                     text.push(cursor.advance().unwrap());
@@ -137,18 +136,10 @@ impl NumberScanner {
             }
 
             if digits == 0 {
-                return Err(
-                    CompilerError::lexer(
-                        "invalid scientific notation"
-                    )
-                );
+                return Err(CompilerError::lexer("invalid scientific notation"));
             }
         }
 
-        Ok(Token::new(
-            kind,
-            text,
-            Span::new(start, cursor.location()),
-        ))
+        Ok(Token::new(kind, text, Span::new(start, cursor.location())))
     }
 }

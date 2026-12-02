@@ -1,9 +1,6 @@
 use std::fs;
 
-use crate::core::{
-    error::CompilerError,
-    result::CompilerResult,
-};
+use crate::core::{error::CompilerError, result::CompilerResult};
 
 pub struct SourceReader;
 

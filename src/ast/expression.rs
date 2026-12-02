@@ -1,12 +1,7 @@
-use crate::ast::{
-    Literal,
-    BinaryOperator,
-    UnaryOperator,
-};
+use crate::ast::{BinaryOperator, Literal, UnaryOperator};
 
 #[derive(Debug, Clone)]
 pub enum Expression {
-
     Literal(Literal),
 
     Identifier(String),

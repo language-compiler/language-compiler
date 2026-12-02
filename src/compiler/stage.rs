@@ -10,8 +10,5 @@ pub trait CompilerStage {
     fn name(&self) -> &'static str;
 
     /// Execute the stage.
-    fn run(
-        &mut self,
-        context: &mut CompilerContext,
-    ) -> CompilerResult<()>;
+    fn run(&mut self, context: &mut CompilerContext) -> CompilerResult<()>;
 }

@@ -9,10 +9,7 @@ impl CompilerStage for NormalizeStage {
         "Normalization"
     }
 
-    fn run(
-        &mut self,
-        _context: &mut CompilerContext,
-    ) -> CompilerResult<()> {
+    fn run(&mut self, _context: &mut CompilerContext) -> CompilerResult<()> {
         println!("Normalizing source...");
         Ok(())
     }

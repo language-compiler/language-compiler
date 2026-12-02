@@ -30,20 +30,14 @@ impl DelimiterScanner {
             ']' => TokenKind::RightBracket,
 
             _ => {
-                return Err(
-                    CompilerError::lexer(
-                        format!("unknown delimiter '{}'", ch)
-                    )
-                );
+                return Err(CompilerError::lexer(format!("unknown delimiter '{}'", ch)));
             }
         };
 
-        Ok(
-            Token::new(
-                kind,
-                ch.to_string(),
-                Span::new(start, cursor.location()),
-            )
-        )
+        Ok(Token::new(
+            kind,
+            ch.to_string(),
+            Span::new(start, cursor.location()),
+        ))
     }
 }

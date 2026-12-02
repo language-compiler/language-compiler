@@ -9,10 +9,7 @@ impl CompilerStage for SemanticStage {
         "Semantic Analysis"
     }
 
-    fn run(
-        &mut self,
-        _context: &mut CompilerContext,
-    ) -> CompilerResult<()> {
+    fn run(&mut self, _context: &mut CompilerContext) -> CompilerResult<()> {
         println!("Performing semantic analysis...");
         Ok(())
     }

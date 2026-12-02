@@ -17,10 +17,6 @@ impl TokenBuilder {
         start: Location,
         end: Location,
     ) -> Token {
-        Token::new(
-            kind,
-            lexeme.into(),
-            Span::new(start, end),
-        )
+        Token::new(kind, lexeme.into(), Span::new(start, end))
     }
 }

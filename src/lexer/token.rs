@@ -9,17 +9,7 @@ pub struct Token {
 }
 
 impl Token {
-
-    pub fn new(
-        kind: TokenKind,
-        lexeme: String,
-        span: Span,
-    ) -> Self {
-
-        Self {
-            kind,
-            lexeme,
-            span,
-        }
+    pub fn new(kind: TokenKind, lexeme: String, span: Span) -> Self {
+        Self { kind, lexeme, span }
     }
 }

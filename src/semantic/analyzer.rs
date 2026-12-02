@@ -1,217 +1,691 @@
 use crate::ast::*;
-use crate::core::result::CompilerResult;
 use crate::core::error::CompilerError;
+use crate::core::result::CompilerResult;
+use std::collections::HashMap;
+
 use super::prelude::install_prelude;
 use super::{
     resolver::Resolver,
     scope::{Scope, ScopeRef},
+    symbol::SymbolKind,
+    type_system::Type,
 };
 
 #[derive(Debug)]
 pub struct SemanticAnalyzer {
     global: ScopeRef,
     resolver: Resolver,
+    function_arities: HashMap<String, usize>,
 }
 
 impl SemanticAnalyzer {
     pub fn new() -> Self {
+        let global = Scope::new();
+        let mut resolver = Resolver::new(global.clone());
 
-      let global = Scope::new();
-      let mut resolver =
-         Resolver::new(global.clone());
+        install_prelude(&mut resolver).expect("Failed to install prelude");
 
-      install_prelude(&mut resolver)
-         .expect("Failed to install prelude");
-
-      Self {
-        global,
-        resolver,
-      }
+        Self {
+            global,
+            resolver,
+            function_arities: HashMap::new(),
+        }
     }
 
-    pub fn analyze(
-      &mut self,
-      program: &Program,
-    ) -> CompilerResult<()> {
+    pub fn analyze(&mut self, program: &Program) -> CompilerResult<()> {
+        self.function_arities.clear();
 
         for function in &program.functions {
-		self.resolver
-    		  .define_function(function.name.clone())
-    		  .map_err(CompilerError::semantic)?;
+            self.resolver
+                .define_function(function.name.clone())
+                .map_err(CompilerError::semantic)?;
+
+            self.function_arities
+                .insert(function.name.clone(), function.parameters.len());
         }
+
         self.visit_program(program)?;
-        println!(
-            "Semantic analysis completed."
-        );
-	Ok(())
+        println!("Semantic analysis completed.");
+        Ok(())
     }
 
-    fn visit_program(
-      &mut self,
-      program: &Program,
-    ) -> CompilerResult<()> {
-
-      for function in &program.functions {
-        self.visit_function(function)?;
-      }
-
-      Ok(())
-    }
-
-    fn visit_function(
-      &mut self,
-      function: &Function,
-    ) -> CompilerResult<()> {
-
-      self.visit_block(&function.body)
-    }
-
-    fn visit_block(
-      &mut self,
-      block: &Block,
-    ) -> CompilerResult<()> {
-
-      for statement in &block.statements {
-        self.visit_statement(statement)?;
-      }
-
-      Ok(())
-    }
-    fn visit_expression(
-      &mut self,
-      expression: &Expression,
-    ) -> CompilerResult<()> {
-
-      match expression {
-
-        Expression::Literal(_) => {
-            // literals are always valid
+    fn visit_program(&mut self, program: &Program) -> CompilerResult<()> {
+        for function in &program.functions {
+            self.visit_function(function)?;
         }
+        Ok(())
+    }
 
-        Expression::Identifier(name) => {
+    fn visit_function(&mut self, function: &Function) -> CompilerResult<()> {
+        self.resolver.enter_scope();
 
-            if self.resolver
-                .resolve(name)
-                .is_none()
-            {
-                return Err(
-                    CompilerError::semantic(
-                        format!(
-                            "Undefined symbol '{}'",
+        let result = (|| {
+            for parameter in &function.parameters {
+                self.resolver
+                    .define_parameter(parameter.clone())
+                    .map_err(CompilerError::semantic)?;
+            }
+
+            self.visit_block(&function.body)
+        })();
+
+        self.resolver.leave_scope();
+        result
+    }
+
+    // Visits a block in the current scope. The function body uses this
+    // directly so parameters and function-level declarations share a scope.
+    fn visit_block(&mut self, block: &Block) -> CompilerResult<()> {
+        for statement in &block.statements {
+            self.visit_statement(statement)?;
+        }
+        Ok(())
+    }
+
+    // Nested control-flow blocks receive their own lexical scope.
+    // Always restore the parent scope, including when analysis fails.
+    fn visit_nested_block(&mut self, block: &Block) -> CompilerResult<()> {
+        self.resolver.enter_scope();
+        let result = self.visit_block(block);
+        self.resolver.leave_scope();
+        result
+    }
+
+    /// Visits an expression and returns its inferred type.
+    fn visit_expression(&mut self, expression: &Expression) -> CompilerResult<Type> {
+        match expression {
+            Expression::Literal(literal) => Ok(match literal {
+                Literal::Integer(_) => Type::Integer,
+                Literal::String(_) => Type::String,
+                Literal::Boolean(_) => Type::Boolean,
+            }),
+
+            Expression::Identifier(name) => {
+                let symbol = self.resolver.resolve(name).ok_or_else(|| {
+                    CompilerError::semantic(format!("Undefined symbol '{}'", name))
+                })?;
+
+                Ok(symbol.ty)
+            }
+
+            Expression::Binary {
+                left,
+                operator,
+                right,
+            } => {
+                let left_type = self.visit_expression(left)?;
+                let right_type = self.visit_expression(right)?;
+
+                // Unknown operands defer checking until function inference.
+                if left_type.is_unknown() || right_type.is_unknown() {
+                    return Ok(Type::Unknown);
+                }
+
+                let result = match operator {
+                    BinaryOperator::Add => match (&left_type, &right_type) {
+                        (Type::Integer, Type::Integer) => Type::Integer,
+                        (Type::String, Type::String) => Type::String,
+                        _ => {
+                            return Err(CompilerError::semantic(format!(
+                                "Operator '+' cannot be applied to {} and {}",
+                                left_type, right_type
+                            )));
+                        }
+                    },
+
+                    BinaryOperator::Subtract
+                    | BinaryOperator::Multiply
+                    | BinaryOperator::Divide => {
+                        if left_type != Type::Integer || right_type != Type::Integer {
+                            return Err(CompilerError::semantic(format!(
+                                "Arithmetic operator requires Integer operands, received {} and {}",
+                                left_type, right_type
+                            )));
+                        }
+                        Type::Integer
+                    }
+
+                    BinaryOperator::Less
+                    | BinaryOperator::LessEqual
+                    | BinaryOperator::Greater
+                    | BinaryOperator::GreaterEqual => {
+                        if left_type != Type::Integer || right_type != Type::Integer {
+                            return Err(CompilerError::semantic(format!(
+                                "Comparison operator requires Integer operands, received {} and {}",
+                                left_type, right_type
+                            )));
+                        }
+                        Type::Boolean
+                    }
+
+                    BinaryOperator::Equal | BinaryOperator::NotEqual => {
+                        if left_type != right_type {
+                            return Err(CompilerError::semantic(format!(
+                                "Equality operator cannot compare {} with {}",
+                                left_type, right_type
+                            )));
+                        }
+                        Type::Boolean
+                    }
+
+                    BinaryOperator::And | BinaryOperator::Or => {
+                        if left_type != Type::Boolean || right_type != Type::Boolean {
+                            return Err(CompilerError::semantic(format!(
+                                "Logical operator requires Boolean operands, received {} and {}",
+                                left_type, right_type
+                            )));
+                        }
+                        Type::Boolean
+                    }
+                };
+
+                Ok(result)
+            }
+
+            Expression::Unary { operator, operand } => {
+                let operand_type = self.visit_expression(operand)?;
+
+                if operand_type.is_unknown() {
+                    return Ok(Type::Unknown);
+                }
+
+                match operator {
+                    UnaryOperator::Negate => {
+                        if operand_type != Type::Integer {
+                            return Err(CompilerError::semantic(format!(
+                                "Unary '-' requires an Integer operand, received {}",
+                                operand_type
+                            )));
+                        }
+                        Ok(Type::Integer)
+                    }
+
+                    UnaryOperator::Not => {
+                        if operand_type != Type::Boolean {
+                            return Err(CompilerError::semantic(format!(
+                                "Logical '!' requires a Boolean operand, received {}",
+                                operand_type
+                            )));
+                        }
+                        Ok(Type::Boolean)
+                    }
+                }
+            }
+
+            Expression::Call { callee, arguments } => {
+                let name = match &**callee {
+                    Expression::Identifier(name) => name,
+                    _ => {
+                        return Err(CompilerError::semantic(
+                            "Only direct identifier function calls are supported",
+                        ));
+                    }
+                };
+
+                let symbol = self.resolver.resolve(name).ok_or_else(|| {
+                    CompilerError::semantic(format!("Call to undefined function '{}'", name))
+                })?;
+
+                match symbol.kind {
+                    SymbolKind::Function => {
+                        let expected = self.function_arities.get(name).copied().unwrap_or(0);
+
+                        if arguments.len() != expected {
+                            return Err(CompilerError::semantic(format!(
+                                "Function '{}' expects {} argument(s), but received {}",
+                                name,
+                                expected,
+                                arguments.len()
+                            )));
+                        }
+                    }
+                    SymbolKind::Builtin => {}
+                    _ => {
+                        return Err(CompilerError::semantic(format!(
+                            "'{}' is not callable",
                             name
-                        )
-                    )
-                );
+                        )));
+                    }
+                }
+
+                for argument in arguments {
+                    self.visit_expression(argument)?;
+                }
+
+                // Function and builtin return signatures are added in a later stage.
+                Ok(Type::Unknown)
             }
         }
+    }
 
-        Expression::Binary {
-            left,
-            right,
-            ..
-        } => {
+    fn visit_statement(&mut self, statement: &Statement) -> CompilerResult<()> {
+        match statement {
+            Statement::Let { name, value } => {
+                self.resolver
+                    .define_variable(name.clone())
+                    .map_err(CompilerError::semantic)?;
 
-            self.visit_expression(left)?;
-            self.visit_expression(right)?;
-        }
+                let inferred_type = self.visit_expression(value)?;
 
-        Expression::Unary {
-            operand,
-            ..
-        } => {
-
-            self.visit_expression(operand)?;
-        }
-
-        Expression::Call {
-            callee,
-            arguments,
-        } => {
-
-            self.visit_expression(callee)?;
-
-            for argument in arguments {
-                self.visit_expression(argument)?;
+                if !inferred_type.is_unknown() {
+                    self.resolver
+                        .set_type(name, inferred_type)
+                        .map_err(CompilerError::semantic)?;
+                }
             }
-        }
-      }
 
-      Ok(())
-    }    
+            Statement::Assign { name, value } => {
+                self.resolver
+                    .resolve_variable(name)
+                    .map_err(CompilerError::semantic)?;
 
-    fn visit_statement(
-      &mut self,
-      statement: &Statement,
-    ) -> CompilerResult<()> {
+                let existing = self.resolver.resolve(name).ok_or_else(|| {
+                    CompilerError::semantic(format!("Undefined variable '{}'", name))
+                })?;
 
-      match statement {
+                let actual_type = self.visit_expression(value)?;
 
-        Statement::Let { name, value } => {
+                if let Some(unified_type) = Type::unify(&existing.ty, &actual_type) {
+                    if existing.ty.is_unknown() && !unified_type.is_unknown() {
+                        self.resolver
+                            .set_type(name, unified_type)
+                            .map_err(CompilerError::semantic)?;
+                    }
+                } else {
+                    return Err(CompilerError::semantic(format!(
+                        "Type mismatch assigning '{}' ({}): cannot assign {}",
+                        name, existing.ty, actual_type
+                    )));
+                }
+            }
 
-          self.resolver
-            .define_variable(name.clone())
-            .map_err(CompilerError::semantic)?;
+            Statement::Return(expression) => {
+                self.visit_expression(expression)?;
+            }
 
-          self.visit_expression(value)?;
-        }
+            Statement::Expression(expression) => {
+                self.visit_expression(expression)?;
+            }
 
-        Statement::Assign { name, value } => {
-
-          self.resolver
-            .resolve_variable(name)
-            .map_err(CompilerError::semantic)?;
-
-          self.visit_expression(value)?;
-        }
-
-        Statement::Return(expr) => {
-
-            self.visit_expression(expr)?;
-        }
-
-        Statement::Expression(expr) => {
-
-           self.visit_expression(expr)?;
-        }
-
-        Statement::If {
+            Statement::If {
                 condition,
                 then_block,
                 else_block,
-        } => {
+            } => {
+                let condition_type = self.visit_expression(condition)?;
 
-                self.visit_expression(condition)?;
-                self.visit_block(then_block)?;
+                if !condition_type.is_unknown() && condition_type != Type::Boolean {
+                    return Err(CompilerError::semantic(format!(
+                        "If condition must be Boolean, received {}",
+                        condition_type
+                    )));
+                }
+
+                self.visit_nested_block(then_block)?;
 
                 if let Some(block) = else_block {
-                        self.visit_block(block)?;
+                    self.visit_nested_block(block)?;
                 }
+            }
+
+            Statement::While { condition, body } => {
+                let condition_type = self.visit_expression(condition)?;
+
+                if !condition_type.is_unknown() && condition_type != Type::Boolean {
+                    return Err(CompilerError::semantic(format!(
+                        "While condition must be Boolean, received {}",
+                        condition_type
+                    )));
+                }
+
+                self.visit_nested_block(body)?;
+            }
+
+            Statement::Loop { body } => {
+                self.visit_nested_block(body)?;
+            }
+
+            Statement::Break | Statement::Continue => {}
         }
 
-        Statement::While {
-                condition,
-                body,
-        } => {
+        Ok(())
+    }
+}
 
-                self.visit_expression(condition)?;
-                self.visit_block(body)?;
-        }
+#[cfg(test)]
+mod operator_tests {
+    use super::SemanticAnalyzer;
+    use crate::ast::{BinaryOperator, Expression, Literal, UnaryOperator};
+    use crate::semantic::type_system::Type;
 
-        Statement::Loop {
-                body,
-        } => {
-
-                self.visit_block(body)?;
-        }
-
-        Statement::Break => {}
-
-        Statement::Continue => {}
-      }
-
-          Ok(())
-      }
+    fn integer(value: i64) -> Expression {
+        Expression::Literal(Literal::Integer(value))
     }
 
-//}
- 
+    fn boolean(value: bool) -> Expression {
+        Expression::Literal(Literal::Boolean(value))
+    }
+
+    fn string(value: &str) -> Expression {
+        Expression::Literal(Literal::String(value.to_string()))
+    }
+
+    fn binary(left: Expression, operator: BinaryOperator, right: Expression) -> Expression {
+        Expression::Binary {
+            left: Box::new(left),
+            operator,
+            right: Box::new(right),
+        }
+    }
+
+    fn unary(operator: UnaryOperator, operand: Expression) -> Expression {
+        Expression::Unary {
+            operator,
+            operand: Box::new(operand),
+        }
+    }
+
+    #[test]
+    fn integer_addition_returns_integer() {
+        let mut analyzer = SemanticAnalyzer::new();
+        let expression = binary(integer(5), BinaryOperator::Add, integer(3));
+
+        assert_eq!(
+            analyzer.visit_expression(&expression).unwrap(),
+            Type::Integer
+        );
+    }
+
+    #[test]
+    fn string_addition_returns_string() {
+        let mut analyzer = SemanticAnalyzer::new();
+        let expression = binary(string("hello"), BinaryOperator::Add, string("world"));
+
+        assert_eq!(
+            analyzer.visit_expression(&expression).unwrap(),
+            Type::String
+        );
+    }
+
+    #[test]
+    fn mixed_addition_is_rejected() {
+        let mut analyzer = SemanticAnalyzer::new();
+        let expression = binary(integer(5), BinaryOperator::Add, boolean(true));
+
+        assert!(analyzer.visit_expression(&expression).is_err());
+    }
+
+    #[test]
+    fn integer_comparison_returns_boolean() {
+        let mut analyzer = SemanticAnalyzer::new();
+        let expression = binary(integer(5), BinaryOperator::Less, integer(10));
+
+        assert_eq!(
+            analyzer.visit_expression(&expression).unwrap(),
+            Type::Boolean
+        );
+    }
+
+    #[test]
+    fn logical_and_returns_boolean() {
+        let mut analyzer = SemanticAnalyzer::new();
+        let expression = binary(boolean(true), BinaryOperator::And, boolean(false));
+
+        assert_eq!(
+            analyzer.visit_expression(&expression).unwrap(),
+            Type::Boolean
+        );
+    }
+
+    #[test]
+    fn logical_and_rejects_integer_operands() {
+        let mut analyzer = SemanticAnalyzer::new();
+        let expression = binary(integer(1), BinaryOperator::And, integer(0));
+
+        assert!(analyzer.visit_expression(&expression).is_err());
+    }
+
+    #[test]
+    fn unary_negation_returns_integer() {
+        let mut analyzer = SemanticAnalyzer::new();
+        let expression = unary(UnaryOperator::Negate, integer(10));
+
+        assert_eq!(
+            analyzer.visit_expression(&expression).unwrap(),
+            Type::Integer
+        );
+    }
+
+    #[test]
+    fn unary_not_returns_boolean() {
+        let mut analyzer = SemanticAnalyzer::new();
+        let expression = unary(UnaryOperator::Not, boolean(true));
+
+        assert_eq!(
+            analyzer.visit_expression(&expression).unwrap(),
+            Type::Boolean
+        );
+    }
+
+    #[test]
+    fn unary_not_rejects_integer() {
+        let mut analyzer = SemanticAnalyzer::new();
+        let expression = unary(UnaryOperator::Not, integer(1));
+
+        assert!(analyzer.visit_expression(&expression).is_err());
+    }
+
+    #[test]
+    fn equality_rejects_different_types() {
+        let mut analyzer = SemanticAnalyzer::new();
+        let expression = binary(integer(1), BinaryOperator::Equal, boolean(true));
+
+        assert!(analyzer.visit_expression(&expression).is_err());
+    }
+}
+
+#[cfg(test)]
+mod condition_type_tests {
+    use super::SemanticAnalyzer;
+    use crate::ast::{Block, Expression, Literal, Statement};
+
+    fn integer(value: i64) -> Expression {
+        Expression::Literal(Literal::Integer(value))
+    }
+
+    fn boolean(value: bool) -> Expression {
+        Expression::Literal(Literal::Boolean(value))
+    }
+
+    fn empty_block() -> Block {
+        Block { statements: vec![] }
+    }
+
+    #[test]
+    fn if_accepts_boolean_condition() {
+        let mut analyzer = SemanticAnalyzer::new();
+        let statement = Statement::If {
+            condition: boolean(true),
+            then_block: empty_block(),
+            else_block: None,
+        };
+
+        assert!(analyzer.visit_statement(&statement).is_ok());
+    }
+
+    #[test]
+    fn if_rejects_integer_condition() {
+        let mut analyzer = SemanticAnalyzer::new();
+        let statement = Statement::If {
+            condition: integer(42),
+            then_block: empty_block(),
+            else_block: None,
+        };
+
+        assert!(analyzer.visit_statement(&statement).is_err());
+    }
+
+    #[test]
+    fn while_accepts_boolean_condition() {
+        let mut analyzer = SemanticAnalyzer::new();
+        let statement = Statement::While {
+            condition: boolean(false),
+            body: empty_block(),
+        };
+
+        assert!(analyzer.visit_statement(&statement).is_ok());
+    }
+
+    #[test]
+    fn while_rejects_integer_condition() {
+        let mut analyzer = SemanticAnalyzer::new();
+        let statement = Statement::While {
+            condition: integer(10),
+            body: empty_block(),
+        };
+
+        assert!(analyzer.visit_statement(&statement).is_err());
+    }
+}
+
+#[cfg(test)]
+mod block_scope_tests {
+    use super::SemanticAnalyzer;
+    use crate::ast::{Block, Expression, Literal, Statement};
+    use crate::semantic::type_system::Type;
+
+    fn integer(value: i64) -> Expression {
+        Expression::Literal(Literal::Integer(value))
+    }
+
+    fn boolean(value: bool) -> Expression {
+        Expression::Literal(Literal::Boolean(value))
+    }
+
+    fn block(statements: Vec<Statement>) -> Block {
+        Block { statements }
+    }
+
+    #[test]
+    fn if_block_variable_does_not_leak() {
+        let mut analyzer = SemanticAnalyzer::new();
+
+        let statement = Statement::If {
+            condition: boolean(true),
+            then_block: block(vec![Statement::Let {
+                name: "inside_if".into(),
+                value: integer(10),
+            }]),
+            else_block: None,
+        };
+
+        analyzer.visit_statement(&statement).unwrap();
+
+        assert!(analyzer.resolver.resolve("inside_if").is_none());
+    }
+
+    #[test]
+    fn else_block_variable_does_not_leak() {
+        let mut analyzer = SemanticAnalyzer::new();
+
+        let statement = Statement::If {
+            condition: boolean(false),
+            then_block: block(vec![]),
+            else_block: Some(block(vec![Statement::Let {
+                name: "inside_else".into(),
+                value: integer(20),
+            }])),
+        };
+
+        analyzer.visit_statement(&statement).unwrap();
+
+        assert!(analyzer.resolver.resolve("inside_else").is_none());
+    }
+
+    #[test]
+    fn while_block_variable_does_not_leak() {
+        let mut analyzer = SemanticAnalyzer::new();
+
+        let statement = Statement::While {
+            condition: boolean(false),
+            body: block(vec![Statement::Let {
+                name: "inside_while".into(),
+                value: integer(30),
+            }]),
+        };
+
+        analyzer.visit_statement(&statement).unwrap();
+
+        assert!(analyzer.resolver.resolve("inside_while").is_none());
+    }
+
+    #[test]
+    fn loop_block_variable_does_not_leak() {
+        let mut analyzer = SemanticAnalyzer::new();
+
+        let statement = Statement::Loop {
+            body: block(vec![Statement::Let {
+                name: "inside_loop".into(),
+                value: integer(40),
+            }]),
+        };
+
+        analyzer.visit_statement(&statement).unwrap();
+
+        assert!(analyzer.resolver.resolve("inside_loop").is_none());
+    }
+
+    #[test]
+    fn nested_block_can_read_and_update_outer_variable() {
+        let mut analyzer = SemanticAnalyzer::new();
+        analyzer.resolver.define_variable("outer").unwrap();
+
+        let nested = block(vec![
+            Statement::Expression(Expression::Identifier("outer".into())),
+            Statement::Assign {
+                name: "outer".into(),
+                value: integer(50),
+            },
+        ]);
+
+        analyzer.visit_nested_block(&nested).unwrap();
+
+        let outer = analyzer.resolver.resolve("outer").unwrap();
+        assert_eq!(outer.ty, Type::Integer);
+    }
+
+    #[test]
+    fn nested_shadowing_does_not_change_outer_variable() {
+        let mut analyzer = SemanticAnalyzer::new();
+        analyzer
+            .resolver
+            .define_variable_with_type("value", Type::Integer)
+            .unwrap();
+
+        let nested = block(vec![Statement::Let {
+            name: "value".into(),
+            value: Expression::Literal(Literal::String("nested".into())),
+        }]);
+
+        analyzer.visit_nested_block(&nested).unwrap();
+
+        let outer = analyzer.resolver.resolve("value").unwrap();
+        assert_eq!(outer.ty, Type::Integer);
+    }
+
+    #[test]
+    fn nested_scope_is_restored_after_semantic_error() {
+        let mut analyzer = SemanticAnalyzer::new();
+
+        let nested = block(vec![Statement::Expression(Expression::Identifier(
+            "missing".into(),
+        ))]);
+
+        assert!(analyzer.visit_nested_block(&nested).is_err());
+
+        assert!(analyzer.resolver.resolve("missing").is_none());
+
+        analyzer.resolver.define_variable("after_error").unwrap();
+        assert!(analyzer.resolver.resolve("after_error").is_some());
+    }
+}

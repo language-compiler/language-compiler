@@ -9,10 +9,7 @@ impl CompilerStage for LexStage {
         "Lexical Analysis"
     }
 
-    fn run(
-        &mut self,
-        _context: &mut CompilerContext,
-    ) -> CompilerResult<()> {
+    fn run(&mut self, _context: &mut CompilerContext) -> CompilerResult<()> {
         println!("Running lexer...");
         Ok(())
     }

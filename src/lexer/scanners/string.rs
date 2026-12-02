@@ -10,15 +10,11 @@ use crate::source::span::Span;
 pub struct StringScanner;
 
 impl StringScanner {
-
     pub fn can_scan(ch: char) -> bool {
         ch == '"'
     }
 
-    pub fn scan(
-        cursor: &mut Cursor,
-    ) -> CompilerResult<Token> {
-
+    pub fn scan(cursor: &mut Cursor) -> CompilerResult<Token> {
         let start = cursor.location();
 
         cursor.advance();
@@ -26,35 +22,23 @@ impl StringScanner {
         let mut value = String::new();
 
         while let Some(ch) = cursor.peek() {
-
             if ch == '"' {
                 break;
             }
 
-            value.push(
-                cursor.advance().unwrap()
-            );
+            value.push(cursor.advance().unwrap());
         }
 
         if cursor.peek().is_none() {
-            return Err(
-                CompilerError::lexer(
-                    "Unterminated string literal"
-                )
-            );
+            return Err(CompilerError::lexer("Unterminated string literal"));
         }
 
         cursor.advance();
 
-        Ok(
-            Token::new(
-                TokenKind::String,
-                value,
-                Span::new(
-                    start,
-                    cursor.location(),
-                ),
-            )
-        )
+        Ok(Token::new(
+            TokenKind::String,
+            value,
+            Span::new(start, cursor.location()),
+        ))
     }
 }

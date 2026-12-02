@@ -8,9 +8,7 @@ pub struct CompilerPipeline {
 
 impl CompilerPipeline {
     pub fn new() -> Self {
-        Self {
-            stages: Vec::new(),
-        }
+        Self { stages: Vec::new() }
     }
 
     pub fn add_stage<T>(&mut self, stage: T)
@@ -20,10 +18,7 @@ impl CompilerPipeline {
         self.stages.push(Box::new(stage));
     }
 
-    pub fn run(
-        &mut self,
-        context: &mut CompilerContext,
-    ) -> CompilerResult<()> {
+    pub fn run(&mut self, context: &mut CompilerContext) -> CompilerResult<()> {
         for stage in &mut self.stages {
             println!("==> {}", stage.name());
             stage.run(context)?;

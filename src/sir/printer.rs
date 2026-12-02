@@ -1,15 +1,8 @@
-use crate::sir::{
-    Module,
-    Function,
-    Block,
-    Instruction,
-    Value,
-};
+use crate::sir::{Block, Function, Instruction, Module, Value};
 
 pub struct Printer;
 
 impl Printer {
-
     pub fn print(module: &Module) {
         println!("module {}", module.name);
         println!();
@@ -40,25 +33,15 @@ impl Printer {
 
     fn print_instruction(instruction: &Instruction) {
         match instruction {
-
-            Instruction::LoadConst {
-                destination,
-                value,
-            } => {
+            Instruction::LoadConst { destination, value } => {
                 println!("    {} = const {:?}", destination, value);
             }
 
-            Instruction::LoadVariable {
-                destination,
-                name,
-            } => {
+            Instruction::LoadVariable { destination, name } => {
                 println!("    {} = load {}", destination, name);
             }
 
-            Instruction::StoreVariable {
-                name,
-                source,
-            } => {
+            Instruction::StoreVariable { name, source } => {
                 println!("    store {}, {}", name, source);
             }
 
@@ -178,25 +161,15 @@ impl Printer {
                 callee,
                 arguments,
             } => {
-
                 let args = arguments.join(", ");
 
                 match destination {
                     Some(dest) => {
-                        println!(
-                            "    {} = call {}({})",
-                            dest,
-                            callee,
-                            args
-                        );
+                        println!("    {} = call {}({})", dest, callee, args);
                     }
 
                     None => {
-                        println!(
-                            "    call {}({})",
-                            callee,
-                            args
-                        );
+                        println!("    call {}({})", callee, args);
                     }
                 }
             }
@@ -210,21 +183,13 @@ impl Printer {
                 then_block,
                 else_block,
             } => {
-                println!(
-                    "    branch {}, {}, {}",
-                    condition,
-                    then_block,
-                    else_block
-                );
+                println!("    branch {}, {}, {}", condition, then_block, else_block);
             }
 
-            Instruction::Return { value } => {
-
-                match value {
-                    Some(v) => println!("    return {}", v),
-                    None => println!("    return"),
-                }
-            }
+            Instruction::Return { value } => match value {
+                Some(v) => println!("    return {}", v),
+                None => println!("    return"),
+            },
         }
     }
 }

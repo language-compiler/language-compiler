@@ -9,10 +9,7 @@ impl CompilerStage for SirStage {
         "SIR Lowering"
     }
 
-    fn run(
-        &mut self,
-        _context: &mut CompilerContext,
-    ) -> CompilerResult<()> {
+    fn run(&mut self, _context: &mut CompilerContext) -> CompilerResult<()> {
         println!("Lowering to SIR...");
         Ok(())
     }

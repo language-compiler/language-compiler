@@ -2,11 +2,9 @@ use crate::sir::Value;
 
 #[derive(Debug, Clone)]
 pub enum Instruction {
-
     // ===========================
     // Constants
     // ===========================
-
     LoadConst {
         destination: String,
         value: Value,
@@ -15,7 +13,6 @@ pub enum Instruction {
     // ===========================
     // Variables
     // ===========================
-
     LoadVariable {
         destination: String,
         name: String,
@@ -29,7 +26,6 @@ pub enum Instruction {
     // ===========================
     // Arithmetic
     // ===========================
-
     Add {
         destination: String,
         left: String,
@@ -63,7 +59,6 @@ pub enum Instruction {
     // ===========================
     // Comparisons
     // ===========================
-
     Equal {
         destination: String,
         left: String,
@@ -103,7 +98,6 @@ pub enum Instruction {
     // ===========================
     // Logical
     // ===========================
-
     And {
         destination: String,
         left: String,
@@ -124,7 +118,6 @@ pub enum Instruction {
     // ===========================
     // Function Calls
     // ===========================
-
     Call {
         destination: Option<String>,
         callee: String,
@@ -134,7 +127,6 @@ pub enum Instruction {
     // ===========================
     // Control Flow
     // ===========================
-
     Jump {
         target: String,
     },

@@ -1,8 +1,8 @@
+pub mod builder;
 pub mod compiler;
 pub mod context;
 pub mod pipeline;
 pub mod stage;
-pub mod builder;
 
 pub mod stages;
 

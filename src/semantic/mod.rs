@@ -1,7 +1,7 @@
-pub mod prelude;
 pub mod analyzer;
 pub mod builtins;
 pub mod diagnostics;
+pub mod prelude;
 pub mod resolver;
 pub mod scope;
 pub mod symbol;

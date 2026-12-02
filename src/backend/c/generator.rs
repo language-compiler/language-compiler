@@ -1,0 +1,713 @@
+use crate::sir::{Instruction, Module, Value};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+pub struct CGenerator;
+
+impl CGenerator {
+    pub fn generate(module: &Module) -> Result<String, String> {
+        if !module.functions.iter().any(|f| f.name == "main") {
+            return Err("Native build requires a main() function".into());
+        }
+
+        let mut output = String::from(
+            r#"#include <stdint.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <limits.h>
+
+typedef enum {
+    V_NULL, V_INT, V_FLOAT, V_BOOL, V_CHAR, V_STRING
+} ValueKind;
+
+typedef struct {
+    ValueKind kind;
+    union {
+        int64_t i;
+        double f;
+        bool b;
+        uint32_t c;
+        const char *s;
+    } as;
+} Value;
+
+static Value v_int(int64_t x) {
+    Value v = { .kind = V_INT }; v.as.i = x; return v;
+}
+static Value v_float(double x) {
+    Value v = { .kind = V_FLOAT }; v.as.f = x; return v;
+}
+static Value v_bool(bool x) {
+    Value v = { .kind = V_BOOL }; v.as.b = x; return v;
+}
+static Value v_char(uint32_t x) {
+    Value v = { .kind = V_CHAR }; v.as.c = x; return v;
+}
+static Value v_string(const char *x) {
+    Value v = { .kind = V_STRING }; v.as.s = x; return v;
+}
+static Value v_null(void) {
+    Value v = { .kind = V_NULL }; return v;
+}
+
+static void runtime_error(const char *message) {
+    fprintf(stderr, "Runtime error: %s\n", message);
+    exit(1);
+}
+
+static int64_t require_int(Value v) {
+    if (v.kind != V_INT) runtime_error("Expected integer");
+    return v.as.i;
+}
+
+static bool require_bool(Value v) {
+    if (v.kind != V_BOOL) runtime_error("Expected boolean");
+    return v.as.b;
+}
+
+static bool truthy(Value v) {
+    if (v.kind == V_BOOL) return v.as.b;
+    if (v.kind == V_INT) return v.as.i != 0;
+    runtime_error("Condition must be boolean or integer");
+    return false;
+}
+
+static Value arithmetic(int op, Value a, Value b) {
+    int64_t x = require_int(a), y = require_int(b), result = 0;
+
+    switch (op) {
+        case 0:
+            if (__builtin_add_overflow(x, y, &result))
+                runtime_error("Integer addition overflow");
+            break;
+        case 1:
+            if (__builtin_sub_overflow(x, y, &result))
+                runtime_error("Integer subtraction overflow");
+            break;
+        case 2:
+            if (__builtin_mul_overflow(x, y, &result))
+                runtime_error("Integer multiplication overflow");
+            break;
+        case 3:
+            if (y == 0) runtime_error("Division by zero");
+            if (x == INT64_MIN && y == -1)
+                runtime_error("Integer division overflow");
+            result = x / y;
+            break;
+        case 4:
+            if (y == 0) runtime_error("Modulo by zero");
+            if (x == INT64_MIN && y == -1)
+                result = 0;
+            else
+                result = x % y;
+            break;
+        default:
+            runtime_error("Unknown arithmetic operation");
+    }
+
+    return v_int(result);
+}
+
+static bool equal_values(Value a, Value b) {
+    if (a.kind != b.kind) return false;
+    switch (a.kind) {
+        case V_NULL: return true;
+        case V_INT: return a.as.i == b.as.i;
+        case V_FLOAT: return a.as.f == b.as.f;
+        case V_BOOL: return a.as.b == b.as.b;
+        case V_CHAR: return a.as.c == b.as.c;
+        case V_STRING: return strcmp(a.as.s, b.as.s) == 0;
+    }
+    return false;
+}
+
+static Value compare_values(int op, Value a, Value b) {
+    if (op == 0) return v_bool(equal_values(a, b));
+    if (op == 1) return v_bool(!equal_values(a, b));
+
+    int64_t x = require_int(a), y = require_int(b);
+    switch (op) {
+        case 2: return v_bool(x < y);
+        case 3: return v_bool(x <= y);
+        case 4: return v_bool(x > y);
+        case 5: return v_bool(x >= y);
+        default: runtime_error("Unknown comparison operation");
+    }
+    return v_bool(false);
+}
+
+static void print_value(Value v) {
+    switch (v.kind) {
+        case V_NULL: printf("null"); break;
+        case V_INT: printf("%lld", (long long)v.as.i); break;
+        case V_FLOAT: printf("%.15g", v.as.f); break;
+        case V_BOOL: printf("%s", v.as.b ? "true" : "false"); break;
+        case V_CHAR: putchar((int)v.as.c); break;
+        case V_STRING: printf("%s", v.as.s); break;
+    }
+}
+
+static void byngo_print(Value *args, size_t count) {
+    for (size_t i = 0; i < count; i++) {
+        if (i) putchar(' ');
+        print_value(args[i]);
+    }
+    putchar('\n');
+}
+
+"#,
+        );
+
+        let main_function = module
+            .functions
+            .iter()
+            .find(|function| function.name == "main")
+            .ok_or("Missing main function")?;
+
+        if !main_function.parameters.is_empty() {
+            return Err("The main() function must not have parameters".into());
+        }
+
+        let main_index = module
+            .functions
+            .iter()
+            .position(|function| function.name == "main")
+            .ok_or("Missing main function")?;
+
+        let function_indices: HashMap<String, (usize, usize)> = module
+            .functions
+            .iter()
+            .enumerate()
+            .map(|(index, function)| (function.name.clone(), (index, function.parameters.len())))
+            .collect();
+
+        // Emit prototypes first so forward calls and recursion work.
+        for (index, function) in module.functions.iter().enumerate() {
+            let parameters = function
+                .parameters
+                .iter()
+                .enumerate()
+                .map(|(parameter_index, _)| format!("Value p{}", parameter_index))
+                .collect::<Vec<_>>();
+
+            let signature = if parameters.is_empty() {
+                "void".to_string()
+            } else {
+                parameters.join(", ")
+            };
+
+            output.push_str(&format!(
+                "static Value byngo_fn_{}({});\n",
+                index, signature
+            ));
+        }
+
+        for (index, function) in module.functions.iter().enumerate() {
+            output.push_str(&Self::generate_function(
+                function,
+                index,
+                &function_indices,
+            )?);
+        }
+
+        output.push_str(&format!(
+            "\nint main(void) {{ (void)byngo_fn_{}(); return 0; }}\n",
+            main_index
+        ));
+
+        Ok(output)
+    }
+
+    fn c_string(value: &str) -> String {
+        let mut result = String::from("\"");
+        for byte in value.as_bytes() {
+            match *byte {
+                b'\\' => result.push_str("\\\\"),
+                b'"' => result.push_str("\\\""),
+                b'\n' => result.push_str("\\n"),
+                b'\r' => result.push_str("\\r"),
+                b'\t' => result.push_str("\\t"),
+                32..=126 => result.push(*byte as char),
+                byte => result.push_str(&format!("\\{:03o}", byte)),
+            }
+        }
+        result.push('"');
+        result
+    }
+
+    fn generate_function(
+        function: &crate::sir::Function,
+        function_index: usize,
+        function_indices: &HashMap<String, (usize, usize)>,
+    ) -> Result<String, String> {
+        if function.blocks.is_empty() {
+            return Err(format!("Function '{}' has no basic blocks", function.name));
+        }
+
+        let mut temps = BTreeSet::new();
+        let mut variables = BTreeSet::new();
+
+        // Parameters occupy ordinary local-variable slots.
+        for parameter in &function.parameters {
+            variables.insert(parameter.clone());
+        }
+
+        for block in &function.blocks {
+            for instruction in &block.instructions {
+                match instruction {
+                    Instruction::LoadConst { destination, .. } => {
+                        temps.insert(destination.clone());
+                    }
+                    Instruction::LoadVariable { destination, name } => {
+                        temps.insert(destination.clone());
+                        variables.insert(name.clone());
+                    }
+                    Instruction::StoreVariable { name, source } => {
+                        variables.insert(name.clone());
+                        temps.insert(source.clone());
+                    }
+                    Instruction::Add {
+                        destination,
+                        left,
+                        right,
+                    }
+                    | Instruction::Subtract {
+                        destination,
+                        left,
+                        right,
+                    }
+                    | Instruction::Multiply {
+                        destination,
+                        left,
+                        right,
+                    }
+                    | Instruction::Divide {
+                        destination,
+                        left,
+                        right,
+                    }
+                    | Instruction::Modulo {
+                        destination,
+                        left,
+                        right,
+                    }
+                    | Instruction::Equal {
+                        destination,
+                        left,
+                        right,
+                    }
+                    | Instruction::NotEqual {
+                        destination,
+                        left,
+                        right,
+                    }
+                    | Instruction::Less {
+                        destination,
+                        left,
+                        right,
+                    }
+                    | Instruction::LessEqual {
+                        destination,
+                        left,
+                        right,
+                    }
+                    | Instruction::Greater {
+                        destination,
+                        left,
+                        right,
+                    }
+                    | Instruction::GreaterEqual {
+                        destination,
+                        left,
+                        right,
+                    }
+                    | Instruction::And {
+                        destination,
+                        left,
+                        right,
+                    }
+                    | Instruction::Or {
+                        destination,
+                        left,
+                        right,
+                    } => {
+                        temps.insert(destination.clone());
+                        temps.insert(left.clone());
+                        temps.insert(right.clone());
+                    }
+                    Instruction::Not {
+                        destination,
+                        operand,
+                    } => {
+                        temps.insert(destination.clone());
+                        temps.insert(operand.clone());
+                    }
+                    Instruction::Call {
+                        destination,
+                        arguments,
+                        ..
+                    } => {
+                        if let Some(destination) = destination {
+                            temps.insert(destination.clone());
+                        }
+                        for argument in arguments {
+                            temps.insert(argument.clone());
+                        }
+                    }
+                    Instruction::Branch { condition, .. } => {
+                        temps.insert(condition.clone());
+                    }
+                    Instruction::Return { value: Some(value) } => {
+                        temps.insert(value.clone());
+                    }
+                    Instruction::Jump { .. } | Instruction::Return { value: None } => {}
+                }
+            }
+        }
+
+        let temp_ids: BTreeMap<String, usize> = temps
+            .into_iter()
+            .enumerate()
+            .map(|(i, name)| (name, i))
+            .collect();
+        let variable_ids: BTreeMap<String, usize> = variables
+            .into_iter()
+            .enumerate()
+            .map(|(i, name)| (name, i))
+            .collect();
+
+        let block_ids: BTreeMap<String, usize> = function
+            .blocks
+            .iter()
+            .enumerate()
+            .map(|(i, block)| (block.name.clone(), i))
+            .collect();
+
+        if !block_ids.contains_key("entry") {
+            return Err(format!("Function '{}' has no entry block", function.name));
+        }
+
+        let parameters = function
+            .parameters
+            .iter()
+            .enumerate()
+            .map(|(index, _)| format!("Value p{}", index))
+            .collect::<Vec<_>>();
+
+        let signature = if parameters.is_empty() {
+            "void".to_string()
+        } else {
+            parameters.join(", ")
+        };
+
+        let mut out = format!(
+            "\nstatic Value byngo_fn_{}({}) {{\n",
+            function_index, signature
+        );
+
+        out.push_str(&format!(
+            "    Value t[{}] = {{0}};\n    Value v[{}] = {{0}};\n",
+            temp_ids.len().max(1),
+            variable_ids.len().max(1)
+        ));
+
+        // Copy incoming arguments into this function's local slots.
+        for (parameter_index, parameter) in function.parameters.iter().enumerate() {
+            let slot = variable_ids
+                .get(parameter)
+                .ok_or_else(|| format!("Missing local slot for parameter '{}'", parameter))?;
+
+            out.push_str(&format!("    v[{}] = p{};\n", slot, parameter_index));
+        }
+
+        out.push_str(&format!("    goto bb_{};\n", block_ids["entry"]));
+
+        for (block_index, block) in function.blocks.iter().enumerate() {
+            out.push_str(&format!("\nbb_{}:\n", block_index));
+
+            for instruction in &block.instructions {
+                let t = |name: &str| -> Result<String, String> {
+                    temp_ids
+                        .get(name)
+                        .map(|i| format!("t[{}]", i))
+                        .ok_or_else(|| format!("Unknown temporary '{}'", name))
+                };
+                let v = |name: &str| -> Result<String, String> {
+                    variable_ids
+                        .get(name)
+                        .map(|i| format!("v[{}]", i))
+                        .ok_or_else(|| format!("Unknown variable '{}'", name))
+                };
+                let target = |name: &str| -> Result<usize, String> {
+                    block_ids
+                        .get(name)
+                        .copied()
+                        .ok_or_else(|| format!("Unknown block target '{}'", name))
+                };
+
+                let line = match instruction {
+                    Instruction::LoadConst { destination, value } => {
+                        let expression = match value {
+                            Value::Integer(x) => format!("v_int(INT64_C({}))", x),
+                            Value::Float(x) => format!("v_float({:.17})", x),
+                            Value::Boolean(x) => format!("v_bool({})", x),
+                            Value::Character(x) => format!("v_char({})", *x as u32),
+                            Value::String(x) => format!("v_string({})", Self::c_string(x)),
+                            Value::Null => "v_null()".into(),
+                        };
+                        format!("{} = {};", t(destination)?, expression)
+                    }
+                    Instruction::LoadVariable { destination, name } => {
+                        format!("{} = {};", t(destination)?, v(name)?)
+                    }
+                    Instruction::StoreVariable { name, source } => {
+                        format!("{} = {};", v(name)?, t(source)?)
+                    }
+                    Instruction::Add {
+                        destination,
+                        left,
+                        right,
+                    } => {
+                        format!(
+                            "{} = arithmetic(0, {}, {});",
+                            t(destination)?,
+                            t(left)?,
+                            t(right)?
+                        )
+                    }
+                    Instruction::Subtract {
+                        destination,
+                        left,
+                        right,
+                    } => {
+                        format!(
+                            "{} = arithmetic(1, {}, {});",
+                            t(destination)?,
+                            t(left)?,
+                            t(right)?
+                        )
+                    }
+                    Instruction::Multiply {
+                        destination,
+                        left,
+                        right,
+                    } => {
+                        format!(
+                            "{} = arithmetic(2, {}, {});",
+                            t(destination)?,
+                            t(left)?,
+                            t(right)?
+                        )
+                    }
+                    Instruction::Divide {
+                        destination,
+                        left,
+                        right,
+                    } => {
+                        format!(
+                            "{} = arithmetic(3, {}, {});",
+                            t(destination)?,
+                            t(left)?,
+                            t(right)?
+                        )
+                    }
+                    Instruction::Modulo {
+                        destination,
+                        left,
+                        right,
+                    } => {
+                        format!(
+                            "{} = arithmetic(4, {}, {});",
+                            t(destination)?,
+                            t(left)?,
+                            t(right)?
+                        )
+                    }
+                    Instruction::Equal {
+                        destination,
+                        left,
+                        right,
+                    } => {
+                        format!(
+                            "{} = compare_values(0, {}, {});",
+                            t(destination)?,
+                            t(left)?,
+                            t(right)?
+                        )
+                    }
+                    Instruction::NotEqual {
+                        destination,
+                        left,
+                        right,
+                    } => {
+                        format!(
+                            "{} = compare_values(1, {}, {});",
+                            t(destination)?,
+                            t(left)?,
+                            t(right)?
+                        )
+                    }
+                    Instruction::Less {
+                        destination,
+                        left,
+                        right,
+                    } => {
+                        format!(
+                            "{} = compare_values(2, {}, {});",
+                            t(destination)?,
+                            t(left)?,
+                            t(right)?
+                        )
+                    }
+                    Instruction::LessEqual {
+                        destination,
+                        left,
+                        right,
+                    } => {
+                        format!(
+                            "{} = compare_values(3, {}, {});",
+                            t(destination)?,
+                            t(left)?,
+                            t(right)?
+                        )
+                    }
+                    Instruction::Greater {
+                        destination,
+                        left,
+                        right,
+                    } => {
+                        format!(
+                            "{} = compare_values(4, {}, {});",
+                            t(destination)?,
+                            t(left)?,
+                            t(right)?
+                        )
+                    }
+                    Instruction::GreaterEqual {
+                        destination,
+                        left,
+                        right,
+                    } => {
+                        format!(
+                            "{} = compare_values(5, {}, {});",
+                            t(destination)?,
+                            t(left)?,
+                            t(right)?
+                        )
+                    }
+                    Instruction::And {
+                        destination,
+                        left,
+                        right,
+                    } => {
+                        format!(
+                            "{} = v_bool(require_bool({}) && require_bool({}));",
+                            t(destination)?,
+                            t(left)?,
+                            t(right)?
+                        )
+                    }
+                    Instruction::Or {
+                        destination,
+                        left,
+                        right,
+                    } => {
+                        format!(
+                            "{} = v_bool(require_bool({}) || require_bool({}));",
+                            t(destination)?,
+                            t(left)?,
+                            t(right)?
+                        )
+                    }
+                    Instruction::Not {
+                        destination,
+                        operand,
+                    } => {
+                        format!(
+                            "{} = v_bool(!require_bool({}));",
+                            t(destination)?,
+                            t(operand)?
+                        )
+                    }
+                    Instruction::Call {
+                        destination,
+                        callee,
+                        arguments,
+                    } => {
+                        let args = arguments
+                            .iter()
+                            .map(|argument| t(argument))
+                            .collect::<Result<Vec<_>, _>>()?;
+
+                        if callee == "print" || callee == "println" {
+                            let call = if args.is_empty() {
+                                "byngo_print(NULL, 0);".to_string()
+                            } else {
+                                format!(
+                                    "byngo_print((Value[]){{ {} }}, {});",
+                                    args.join(", "),
+                                    args.len()
+                                )
+                            };
+
+                            if let Some(destination) = destination {
+                                format!("{} = v_null(); {}", t(destination)?, call)
+                            } else {
+                                call
+                            }
+                        } else {
+                            let (callee_index, expected_args) = function_indices
+                                .get(callee)
+                                .copied()
+                                .ok_or_else(|| format!("Unknown native function '{}'", callee))?;
+
+                            if args.len() != expected_args {
+                                return Err(format!(
+                                    "Function '{}' expects {} argument(s), but received {}",
+                                    callee,
+                                    expected_args,
+                                    args.len()
+                                ));
+                            }
+
+                            let call = format!("byngo_fn_{}({})", callee_index, args.join(", "));
+
+                            if let Some(destination) = destination {
+                                format!("{} = {};", t(destination)?, call)
+                            } else {
+                                format!("(void){};", call)
+                            }
+                        }
+                    }
+                    Instruction::Jump { target: name } => {
+                        format!("goto bb_{};", target(name)?)
+                    }
+                    Instruction::Branch {
+                        condition,
+                        then_block,
+                        else_block,
+                    } => {
+                        format!(
+                            "if (truthy({})) goto bb_{}; else goto bb_{};",
+                            t(condition)?,
+                            target(then_block)?,
+                            target(else_block)?
+                        )
+                    }
+                    Instruction::Return { value } => match value {
+                        Some(value) => format!("return {};", t(value)?),
+                        None => "return v_null();".into(),
+                    },
+                };
+
+                out.push_str("    ");
+                out.push_str(&line);
+                out.push('\n');
+            }
+        }
+
+        out.push_str("    return v_null();\n}\n");
+        Ok(out)
+    }
+}
