@@ -1130,6 +1130,37 @@ mod arithmetic_hardening_tests {
     }
 
     #[test]
+    fn nan_is_not_equal_to_itself() {
+        let result = equals(&Value::Float(f64::NAN), &Value::Float(f64::NAN));
+
+        assert_eq!(result, Ok(false));
+    }
+
+    #[test]
+    fn positive_infinity_equals_itself() {
+        let result = equals(&Value::Float(f64::INFINITY), &Value::Float(f64::INFINITY));
+
+        assert_eq!(result, Ok(true));
+    }
+
+    #[test]
+    fn positive_and_negative_infinity_are_not_equal() {
+        let result = equals(
+            &Value::Float(f64::INFINITY),
+            &Value::Float(f64::NEG_INFINITY),
+        );
+
+        assert_eq!(result, Ok(false));
+    }
+
+    #[test]
+    fn positive_and_negative_zero_are_equal() {
+        let result = equals(&Value::Float(0.0), &Value::Float(-0.0));
+
+        assert_eq!(result, Ok(true));
+    }
+
+    #[test]
     fn normal_float_addition_returns_float() {
         let result = arithmetic(Arith::Add, &Value::Float(1.5), &Value::Float(2.5));
 
