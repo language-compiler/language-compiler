@@ -347,6 +347,14 @@ impl Interpreter {
                         .insert(destination.clone(), Value::Boolean(!value));
                 }
 
+                Instruction::Negate {
+                    destination,
+                    operand,
+                } => {
+                    let result = negate(self.temp(operand)?)?;
+                    self.temporaries.insert(destination.clone(), result);
+                }
+
                 Instruction::Call {
                     destination,
                     callee,
@@ -558,6 +566,33 @@ fn type_name(value: &Value) -> &'static str {
         Value::Character(_) => "character",
         Value::String(_) => "string",
         Value::Null => "null",
+    }
+}
+
+fn negate(value: &Value) -> Result<Value, String> {
+    match value {
+        Value::Integer(number) => number
+            .checked_neg()
+            .map(Value::Integer)
+            .ok_or_else(|| "Runtime: integer overflow during negation".to_string()),
+
+        Value::Float(number) => {
+            if !number.is_finite() {
+                return Err(
+                    "Runtime: non-finite floating-point operand during negation".to_string()
+                );
+            }
+
+            let result = -*number;
+
+            if !result.is_finite() {
+                return Err("Runtime: non-finite floating-point result during negation".to_string());
+            }
+
+            Ok(Value::Float(result))
+        }
+
+        other => Err(format!("Runtime: cannot negate {}", type_name(other))),
     }
 }
 
@@ -1208,5 +1243,90 @@ mod arithmetic_hardening_tests {
                 .unwrap_err()
                 .contains("non-finite floating-point operand")
         );
+    }
+}
+
+#[cfg(test)]
+mod negation_tests {
+    use super::negate;
+    use crate::runtime::Interpreter;
+    use crate::sir::{Block, Function, Instruction, Module, Value};
+
+    #[test]
+    fn integer_negation_returns_negative_integer() {
+        assert!(matches!(
+            negate(&Value::Integer(42)),
+            Ok(Value::Integer(-42))
+        ));
+    }
+
+    #[test]
+    fn minimum_integer_negation_returns_overflow_error() {
+        let result = negate(&Value::Integer(i64::MIN));
+        assert!(result.unwrap_err().contains("overflow"));
+    }
+
+    #[test]
+    fn float_negation_returns_negative_float() {
+        assert!(matches!(
+            negate(&Value::Float(3.14)),
+            Ok(Value::Float(value)) if value == -3.14
+        ));
+    }
+
+    #[test]
+    fn float_negation_preserves_negative_zero() {
+        let result = negate(&Value::Float(0.0)).unwrap();
+
+        assert!(matches!(result, Value::Float(value) if value.is_sign_negative()));
+    }
+
+    #[test]
+    fn non_finite_float_negation_returns_error() {
+        for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let result = negate(&Value::Float(value));
+            assert!(
+                result.unwrap_err().contains("non-finite"),
+                "Expected non-finite error for {value:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn boolean_negation_returns_type_error() {
+        let result = negate(&Value::Boolean(true));
+        assert!(result.unwrap_err().contains("cannot negate"));
+    }
+
+    #[test]
+    fn negate_instruction_executes_float_negation() {
+        let mut block = Block::new("entry");
+        block.push(Instruction::LoadConst {
+            destination: "positive".into(),
+            value: Value::Float(3.14),
+        });
+        block.push(Instruction::Negate {
+            destination: "negative".into(),
+            operand: "positive".into(),
+        });
+        block.push(Instruction::Call {
+            destination: None,
+            callee: "println".into(),
+            arguments: vec!["negative".into()],
+        });
+        block.push(Instruction::Return { value: None });
+
+        let mut main = Function::new("main", vec![]);
+        main.add_block(block);
+
+        let mut module = Module::new("float_negation");
+        module.add_function(main);
+
+        let mut interpreter = Interpreter::capturing();
+        interpreter
+            .run_module(&module)
+            .expect("float negation instruction should execute");
+
+        assert_eq!(interpreter.take_output(), "-3.14\n");
     }
 }

@@ -96,6 +96,7 @@ impl SemanticAnalyzer {
         match expression {
             Expression::Literal(literal) => Ok(match literal {
                 Literal::Integer(_) => Type::Integer,
+                Literal::Float(_) => Type::Float,
                 Literal::String(_) => Type::String,
                 Literal::Boolean(_) => Type::Boolean,
             }),
@@ -124,6 +125,7 @@ impl SemanticAnalyzer {
                 let result = match operator {
                     BinaryOperator::Add => match (&left_type, &right_type) {
                         (Type::Integer, Type::Integer) => Type::Integer,
+                        (Type::Float, Type::Float) => Type::Float,
                         (Type::String, Type::String) => Type::String,
                         _ => {
                             return Err(CompilerError::semantic(format!(
@@ -135,23 +137,29 @@ impl SemanticAnalyzer {
 
                     BinaryOperator::Subtract
                     | BinaryOperator::Multiply
-                    | BinaryOperator::Divide => {
-                        if left_type != Type::Integer || right_type != Type::Integer {
+                    | BinaryOperator::Divide => match (&left_type, &right_type) {
+                        (Type::Integer, Type::Integer) => Type::Integer,
+                        (Type::Float, Type::Float) => Type::Float,
+                        _ => {
                             return Err(CompilerError::semantic(format!(
-                                "Arithmetic operator requires Integer operands, received {} and {}",
+                                "Arithmetic operator requires matching Integer or Float operands, received {} and {}",
                                 left_type, right_type
                             )));
                         }
-                        Type::Integer
-                    }
+                    },
 
                     BinaryOperator::Less
                     | BinaryOperator::LessEqual
                     | BinaryOperator::Greater
                     | BinaryOperator::GreaterEqual => {
-                        if left_type != Type::Integer || right_type != Type::Integer {
+                        let matching_numeric_types = matches!(
+                            (&left_type, &right_type),
+                            (Type::Integer, Type::Integer) | (Type::Float, Type::Float)
+                        );
+
+                        if !matching_numeric_types {
                             return Err(CompilerError::semantic(format!(
-                                "Comparison operator requires Integer operands, received {} and {}",
+                                "Comparison operator requires matching Integer or Float operands, received {} and {}",
                                 left_type, right_type
                             )));
                         }
@@ -190,15 +198,14 @@ impl SemanticAnalyzer {
                 }
 
                 match operator {
-                    UnaryOperator::Negate => {
-                        if operand_type != Type::Integer {
-                            return Err(CompilerError::semantic(format!(
-                                "Unary '-' requires an Integer operand, received {}",
-                                operand_type
-                            )));
-                        }
-                        Ok(Type::Integer)
-                    }
+                    UnaryOperator::Negate => match operand_type {
+                        Type::Integer => Ok(Type::Integer),
+                        Type::Float => Ok(Type::Float),
+                        other => Err(CompilerError::semantic(format!(
+                            "Unary '-' requires an Integer or Float operand, received {}",
+                            other
+                        ))),
+                    },
 
                     UnaryOperator::Not => {
                         if operand_type != Type::Boolean {
@@ -362,6 +369,10 @@ mod operator_tests {
         Expression::Literal(Literal::Integer(value))
     }
 
+    fn float(value: f64) -> Expression {
+        Expression::Literal(Literal::Float(value))
+    }
+
     fn boolean(value: bool) -> Expression {
         Expression::Literal(Literal::Boolean(value))
     }
@@ -443,6 +454,84 @@ mod operator_tests {
         let expression = binary(integer(1), BinaryOperator::And, integer(0));
 
         assert!(analyzer.visit_expression(&expression).is_err());
+    }
+
+    #[test]
+    fn float_addition_returns_float() {
+        let mut analyzer = SemanticAnalyzer::new();
+        let expression = binary(float(1.5), BinaryOperator::Add, float(2.5));
+
+        assert_eq!(analyzer.visit_expression(&expression).unwrap(), Type::Float);
+    }
+
+    #[test]
+    fn float_subtraction_returns_float() {
+        let mut analyzer = SemanticAnalyzer::new();
+        let expression = binary(float(5.5), BinaryOperator::Subtract, float(2.0));
+
+        assert_eq!(analyzer.visit_expression(&expression).unwrap(), Type::Float);
+    }
+
+    #[test]
+    fn float_multiplication_returns_float() {
+        let mut analyzer = SemanticAnalyzer::new();
+        let expression = binary(float(2.0), BinaryOperator::Multiply, float(3.0));
+
+        assert_eq!(analyzer.visit_expression(&expression).unwrap(), Type::Float);
+    }
+
+    #[test]
+    fn float_division_returns_float() {
+        let mut analyzer = SemanticAnalyzer::new();
+        let expression = binary(float(6.0), BinaryOperator::Divide, float(2.0));
+
+        assert_eq!(analyzer.visit_expression(&expression).unwrap(), Type::Float);
+    }
+
+    #[test]
+    fn float_comparison_returns_boolean() {
+        let mut analyzer = SemanticAnalyzer::new();
+        let expression = binary(float(1.5), BinaryOperator::Less, float(2.5));
+
+        assert_eq!(
+            analyzer.visit_expression(&expression).unwrap(),
+            Type::Boolean
+        );
+    }
+
+    #[test]
+    fn float_equality_returns_boolean() {
+        let mut analyzer = SemanticAnalyzer::new();
+        let expression = binary(float(1.5), BinaryOperator::Equal, float(1.5));
+
+        assert_eq!(
+            analyzer.visit_expression(&expression).unwrap(),
+            Type::Boolean
+        );
+    }
+
+    #[test]
+    fn mixed_float_and_integer_addition_is_rejected() {
+        let mut analyzer = SemanticAnalyzer::new();
+        let expression = binary(float(1.5), BinaryOperator::Add, integer(2));
+
+        assert!(analyzer.visit_expression(&expression).is_err());
+    }
+
+    #[test]
+    fn mixed_float_and_integer_comparison_is_rejected() {
+        let mut analyzer = SemanticAnalyzer::new();
+        let expression = binary(float(1.5), BinaryOperator::Less, integer(2));
+
+        assert!(analyzer.visit_expression(&expression).is_err());
+    }
+
+    #[test]
+    fn float_unary_negation_returns_float() {
+        let mut analyzer = SemanticAnalyzer::new();
+        let expression = unary(UnaryOperator::Negate, float(3.14));
+
+        assert_eq!(analyzer.visit_expression(&expression).unwrap(), Type::Float);
     }
 
     #[test]

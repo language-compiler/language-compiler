@@ -301,9 +301,56 @@ impl Parser {
         match token.kind {
             TokenKind::Identifier => Ok(Expression::Identifier(token.lexeme)),
 
-            TokenKind::Integer => Ok(Expression::Literal(Literal::Integer(
-                token.lexeme.parse().unwrap(),
-            ))),
+            TokenKind::Integer => {
+                let normalized = token.lexeme.replace('_', "");
+
+                let parsed = if let Some(digits) = normalized
+                    .strip_prefix("0x")
+                    .or_else(|| normalized.strip_prefix("0X"))
+                {
+                    i64::from_str_radix(digits, 16)
+                } else if let Some(digits) = normalized
+                    .strip_prefix("0b")
+                    .or_else(|| normalized.strip_prefix("0B"))
+                {
+                    i64::from_str_radix(digits, 2)
+                } else if let Some(digits) = normalized
+                    .strip_prefix("0o")
+                    .or_else(|| normalized.strip_prefix("0O"))
+                {
+                    i64::from_str_radix(digits, 8)
+                } else {
+                    normalized.parse::<i64>()
+                };
+
+                let value = parsed.map_err(|_| {
+                    CompilerError::parser(format!(
+                        "Invalid or out-of-range integer literal '{}'",
+                        token.lexeme
+                    ))
+                })?;
+
+                Ok(Expression::Literal(Literal::Integer(value)))
+            }
+
+            TokenKind::Float => {
+                let normalized = token.lexeme.replace('_', "");
+                let value = normalized.parse::<f64>().map_err(|_| {
+                    CompilerError::parser(format!(
+                        "Invalid floating-point literal '{}'",
+                        token.lexeme
+                    ))
+                })?;
+
+                if !value.is_finite() {
+                    return Err(CompilerError::parser(format!(
+                        "Floating-point literal '{}' is out of range",
+                        token.lexeme
+                    )));
+                }
+
+                Ok(Expression::Literal(Literal::Float(value)))
+            }
 
             TokenKind::String => Ok(Expression::Literal(Literal::String(token.lexeme))),
 
@@ -413,5 +460,125 @@ impl Parser {
         }
 
         Ok(left)
+    }
+}
+
+#[cfg(test)]
+mod float_literal_tests {
+    use super::Parser;
+    use crate::ast::{Expression, Literal, Statement, UnaryOperator};
+    use crate::core::result::CompilerResult;
+    use crate::lexer::lexer::Lexer;
+
+    fn parse_value(source_expression: &str) -> CompilerResult<Expression> {
+        let source = format!(
+            "program Test function main() {{ let value = {} }}",
+            source_expression
+        );
+
+        let mut lexer = Lexer::new(&source);
+        let tokens = lexer.tokenize()?;
+        let mut parser = Parser::new(tokens);
+        let program = parser.parse()?;
+
+        match &program.functions[0].body.statements[0] {
+            Statement::Let { value, .. } => Ok(value.clone()),
+            other => panic!("Expected let statement, found {:?}", other),
+        }
+    }
+
+    #[test]
+    fn parses_decimal_float_literal() {
+        let expression = parse_value("3.14").unwrap();
+
+        assert!(matches!(
+            expression,
+            Expression::Literal(Literal::Float(value)) if (value - 3.14).abs() < f64::EPSILON
+        ));
+    }
+
+    #[test]
+    fn parses_scientific_notation_float_literal() {
+        let expression = parse_value("1.25e2").unwrap();
+
+        assert!(matches!(
+            expression,
+            Expression::Literal(Literal::Float(value)) if (value - 125.0).abs() < f64::EPSILON
+        ));
+    }
+
+    #[test]
+    fn parses_underscore_separated_float_literal() {
+        let expression = parse_value("1_2.3_4").unwrap();
+
+        assert!(matches!(
+            expression,
+            Expression::Literal(Literal::Float(value)) if (value - 12.34).abs() < 1e-12
+        ));
+    }
+
+    #[test]
+    fn parses_negative_float_as_unary_negation() {
+        let expression = parse_value("-3.14").unwrap();
+
+        assert!(matches!(
+            expression,
+            Expression::Unary {
+                operator: UnaryOperator::Negate,
+                operand
+            } if matches!(*operand, Expression::Literal(Literal::Float(value))
+                if (value - 3.14).abs() < f64::EPSILON)
+        ));
+    }
+
+    #[test]
+    fn rejects_float_literal_out_of_finite_range() {
+        assert!(parse_value("1e9999").is_err());
+    }
+
+    #[test]
+    fn rejects_scientific_notation_without_exponent_digits() {
+        assert!(parse_value("1e").is_err());
+    }
+
+    #[test]
+    fn parses_hexadecimal_integer_literal() {
+        let expression = parse_value("0xFF").unwrap();
+        assert!(matches!(
+            expression,
+            Expression::Literal(Literal::Integer(255))
+        ));
+    }
+
+    #[test]
+    fn parses_binary_integer_literal() {
+        let expression = parse_value("0b1010").unwrap();
+        assert!(matches!(
+            expression,
+            Expression::Literal(Literal::Integer(10))
+        ));
+    }
+
+    #[test]
+    fn parses_octal_integer_literal() {
+        let expression = parse_value("0o17").unwrap();
+        assert!(matches!(
+            expression,
+            Expression::Literal(Literal::Integer(15))
+        ));
+    }
+
+    #[test]
+    fn parses_underscore_separated_radix_integer() {
+        let expression = parse_value("0xF_F").unwrap();
+        assert!(matches!(
+            expression,
+            Expression::Literal(Literal::Integer(255))
+        ));
+    }
+
+    #[test]
+    fn rejects_radix_integer_without_digits() {
+        assert!(parse_value("0x").is_err());
     }
 }

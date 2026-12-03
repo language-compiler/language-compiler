@@ -4,6 +4,7 @@ use std::fmt;
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Type {
     Integer,
+    Float,
     String,
     Boolean,
     Unit,
@@ -16,6 +17,11 @@ impl Type {
     /// Returns true when this type represents an integer.
     pub fn is_integer(&self) -> bool {
         matches!(self, Type::Integer)
+    }
+
+    /// Returns true when this type represents a floating-point number.
+    pub fn is_float(&self) -> bool {
+        matches!(self, Type::Float)
     }
 
     /// Returns true when this type represents a string.
@@ -43,6 +49,7 @@ impl Type {
             (other, Type::Unknown) => Some(other.clone()),
 
             (Type::Integer, Type::Integer) => Some(Type::Integer),
+            (Type::Float, Type::Float) => Some(Type::Float),
             (Type::String, Type::String) => Some(Type::String),
             (Type::Boolean, Type::Boolean) => Some(Type::Boolean),
             (Type::Unit, Type::Unit) => Some(Type::Unit),
@@ -62,6 +69,7 @@ impl fmt::Display for Type {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let name = match self {
             Type::Integer => "Integer",
+            Type::Float => "Float",
             Type::String => "String",
             Type::Boolean => "Boolean",
             Type::Unit => "Unit",
@@ -82,6 +90,12 @@ mod tests {
             Type::unify(&Type::Integer, &Type::Integer),
             Some(Type::Integer)
         );
+    }
+
+    #[test]
+    fn float_types_unify_only_with_float_types() {
+        assert_eq!(Type::unify(&Type::Float, &Type::Float), Some(Type::Float));
+        assert_eq!(Type::unify(&Type::Float, &Type::Integer), None);
     }
 
     #[test]
@@ -106,6 +120,7 @@ mod tests {
     #[test]
     fn types_have_readable_names() {
         assert_eq!(Type::Integer.to_string(), "Integer");
+        assert_eq!(Type::Float.to_string(), "Float");
         assert_eq!(Type::Boolean.to_string(), "Boolean");
     }
 }

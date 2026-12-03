@@ -16,6 +16,7 @@ impl CGenerator {
 #include <stdlib.h>
 #include <string.h>
 #include <limits.h>
+#include <math.h>
 
 typedef enum {
     V_NULL, V_INT, V_FLOAT, V_BOOL, V_CHAR, V_STRING
@@ -74,6 +75,39 @@ static bool truthy(Value v) {
 }
 
 static Value arithmetic(int op, Value a, Value b) {
+    if (a.kind == V_FLOAT && b.kind == V_FLOAT) {
+        double x = a.as.f;
+        double y = b.as.f;
+        double result = 0.0;
+
+        if (!isfinite(x) || !isfinite(y))
+            runtime_error("Non-finite floating-point arithmetic operand");
+
+        switch (op) {
+            case 0: result = x + y; break;
+            case 1: result = x - y; break;
+            case 2: result = x * y; break;
+            case 3:
+                if (y == 0.0) runtime_error("Division by zero");
+                result = x / y;
+                break;
+            case 4:
+                if (y == 0.0) runtime_error("Modulo by zero");
+                result = fmod(x, y);
+                break;
+            default:
+                runtime_error("Unknown arithmetic operation");
+        }
+
+        if (!isfinite(result))
+            runtime_error("Non-finite floating-point arithmetic result");
+
+        return v_float(result);
+    }
+
+    if (a.kind != V_INT || b.kind != V_INT)
+        runtime_error("Arithmetic operands must have matching numeric types");
+
     int64_t x = require_int(a), y = require_int(b), result = 0;
 
     switch (op) {
@@ -109,6 +143,28 @@ static Value arithmetic(int op, Value a, Value b) {
     return v_int(result);
 }
 
+static Value negate_value(Value value) {
+    if (value.kind == V_INT) {
+        if (value.as.i == INT64_MIN)
+            runtime_error("Integer overflow during negation");
+        return v_int(-value.as.i);
+    }
+
+    if (value.kind == V_FLOAT) {
+        if (!isfinite(value.as.f))
+            runtime_error("Non-finite floating-point operand during negation");
+
+        double result = -value.as.f;
+        if (!isfinite(result))
+            runtime_error("Non-finite floating-point result during negation");
+
+        return v_float(result);
+    }
+
+    runtime_error("Cannot negate non-numeric value");
+    return v_null();
+}
+
 static bool equal_values(Value a, Value b) {
     if (a.kind != b.kind) return false;
     switch (a.kind) {
@@ -125,6 +181,26 @@ static bool equal_values(Value a, Value b) {
 static Value compare_values(int op, Value a, Value b) {
     if (op == 0) return v_bool(equal_values(a, b));
     if (op == 1) return v_bool(!equal_values(a, b));
+
+    if (a.kind == V_FLOAT && b.kind == V_FLOAT) {
+        double x = a.as.f;
+        double y = b.as.f;
+
+        if (isnan(x) || isnan(y))
+            runtime_error("Cannot order NaN");
+
+        switch (op) {
+            case 2: return v_bool(x < y);
+            case 3: return v_bool(x <= y);
+            case 4: return v_bool(x > y);
+            case 5: return v_bool(x >= y);
+            default: runtime_error("Unknown comparison operation");
+        }
+        return v_bool(false);
+    }
+
+    if (a.kind != V_INT || b.kind != V_INT)
+        runtime_error("Comparison operands must have matching numeric types");
 
     int64_t x = require_int(a), y = require_int(b);
     switch (op) {
@@ -343,6 +419,13 @@ static void byngo_print(Value *args, size_t count) {
                         temps.insert(destination.clone());
                         temps.insert(operand.clone());
                     }
+                    Instruction::Negate {
+                        destination,
+                        operand,
+                    } => {
+                        temps.insert(destination.clone());
+                        temps.insert(operand.clone());
+                    }
                     Instruction::Call {
                         destination,
                         arguments,
@@ -450,7 +533,18 @@ static void byngo_print(Value *args, size_t count) {
                     Instruction::LoadConst { destination, value } => {
                         let expression = match value {
                             Value::Integer(x) => format!("v_int(INT64_C({}))", x),
-                            Value::Float(x) => format!("v_float({:.17})", x),
+                            Value::Float(x) => {
+                                let literal = if x.is_nan() {
+                                    "NAN".to_string()
+                                } else if *x == f64::INFINITY {
+                                    "INFINITY".to_string()
+                                } else if *x == f64::NEG_INFINITY {
+                                    "-INFINITY".to_string()
+                                } else {
+                                    format!("{:.17e}", x)
+                                };
+                                format!("v_float({})", literal)
+                            }
                             Value::Boolean(x) => format!("v_bool({})", x),
                             Value::Character(x) => format!("v_char({})", *x as u32),
                             Value::String(x) => format!("v_string({})", Self::c_string(x)),
@@ -629,6 +723,12 @@ static void byngo_print(Value *args, size_t count) {
                             t(destination)?,
                             t(operand)?
                         )
+                    }
+                    Instruction::Negate {
+                        destination,
+                        operand,
+                    } => {
+                        format!("{} = negate_value({});", t(destination)?, t(operand)?)
                     }
                     Instruction::Call {
                         destination,

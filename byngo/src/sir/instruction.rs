@@ -115,6 +115,11 @@ pub enum Instruction {
         operand: String,
     },
 
+    Negate {
+        destination: String,
+        operand: String,
+    },
+
     // ===========================
     // Function Calls
     // ===========================

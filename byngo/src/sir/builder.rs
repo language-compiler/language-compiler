@@ -249,6 +249,7 @@ impl SirBuilder {
             Expression::Literal(literal) => {
                 let value = match literal {
                     Literal::Integer(value) => Value::Integer(*value),
+                    Literal::Float(value) => Value::Float(*value),
                     Literal::String(value) => Value::String(value.clone()),
                     Literal::Boolean(value) => Value::Boolean(*value),
                 };
@@ -360,17 +361,9 @@ impl SirBuilder {
                     }
 
                     UnaryOperator::Negate => {
-                        let zero = self.new_temp();
-
-                        block.push(Instruction::LoadConst {
-                            destination: zero.clone(),
-                            value: Value::Integer(0),
-                        });
-
-                        block.push(Instruction::Subtract {
+                        block.push(Instruction::Negate {
                             destination: destination.clone(),
-                            left: zero,
-                            right: operand_value,
+                            operand: operand_value,
                         });
                     }
                 }

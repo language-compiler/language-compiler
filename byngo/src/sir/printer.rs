@@ -156,6 +156,13 @@ impl Printer {
                 println!("    {} = not {}", destination, operand);
             }
 
+            Instruction::Negate {
+                destination,
+                operand,
+            } => {
+                println!("    {} = negate {}", destination, operand);
+            }
+
             Instruction::Call {
                 destination,
                 callee,
