@@ -355,6 +355,22 @@ impl Interpreter {
                     self.temporaries.insert(destination.clone(), result);
                 }
 
+                Instruction::ConvertToFloat {
+                    destination,
+                    operand,
+                } => {
+                    let result = convert_to_float(self.temp(operand)?)?;
+                    self.temporaries.insert(destination.clone(), result);
+                }
+
+                Instruction::ConvertToInteger {
+                    destination,
+                    operand,
+                } => {
+                    let result = convert_to_integer(self.temp(operand)?)?;
+                    self.temporaries.insert(destination.clone(), result);
+                }
+
                 Instruction::Call {
                     destination,
                     callee,
@@ -593,6 +609,41 @@ fn negate(value: &Value) -> Result<Value, String> {
         }
 
         other => Err(format!("Runtime: cannot negate {}", type_name(other))),
+    }
+}
+
+fn convert_to_float(value: &Value) -> Result<Value, String> {
+    match value {
+        Value::Integer(number) => Ok(Value::Float(*number as f64)),
+        other => Err(format!(
+            "Runtime: to_float expects integer, received {}",
+            type_name(other)
+        )),
+    }
+}
+
+fn convert_to_integer(value: &Value) -> Result<Value, String> {
+    match value {
+        Value::Float(number) => {
+            if !number.is_finite() {
+                return Err("Runtime: to_integer requires a finite float".to_string());
+            }
+
+            let truncated = number.trunc();
+            const I64_LIMIT: f64 = 9_223_372_036_854_775_808.0;
+
+            // The upper bound is exclusive because i64::MAX rounds to 2^63
+            // when represented as f64. The lower bound -2^63 is inclusive.
+            if truncated < -I64_LIMIT || truncated >= I64_LIMIT {
+                return Err("Runtime: to_integer result is outside the i64 range".to_string());
+            }
+
+            Ok(Value::Integer(truncated as i64))
+        }
+        other => Err(format!(
+            "Runtime: to_integer expects float, received {}",
+            type_name(other)
+        )),
     }
 }
 
@@ -1328,5 +1379,136 @@ mod negation_tests {
             .expect("float negation instruction should execute");
 
         assert_eq!(interpreter.take_output(), "-3.14\n");
+    }
+}
+
+#[cfg(test)]
+mod numeric_conversion_tests {
+    use super::{convert_to_float, convert_to_integer};
+    use crate::sir::Value;
+
+    #[test]
+    fn integer_to_float_conversion_succeeds() {
+        match convert_to_float(&Value::Integer(42)).unwrap() {
+            Value::Float(value) => assert_eq!(value, 42.0),
+            other => panic!("Expected Float, received {other:?}"),
+        }
+    }
+
+    #[test]
+    fn integer_to_float_uses_ieee754_rounding() {
+        let converted = convert_to_float(&Value::Integer(i64::MAX)).unwrap();
+
+        match converted {
+            Value::Float(value) => {
+                assert_eq!(value, 9_223_372_036_854_775_808.0);
+            }
+            other => panic!("Expected Float, received {other:?}"),
+        }
+    }
+
+    #[test]
+    fn float_to_integer_truncates_toward_zero() {
+        match convert_to_integer(&Value::Float(3.9)).unwrap() {
+            Value::Integer(value) => assert_eq!(value, 3),
+            other => panic!("Expected Integer, received {other:?}"),
+        }
+
+        match convert_to_integer(&Value::Float(-3.9)).unwrap() {
+            Value::Integer(value) => assert_eq!(value, -3),
+            other => panic!("Expected Integer, received {other:?}"),
+        }
+    }
+
+    #[test]
+    fn float_to_integer_accepts_i64_lower_boundary() {
+        match convert_to_integer(&Value::Float(-9_223_372_036_854_775_808.0)).unwrap() {
+            Value::Integer(value) => assert_eq!(value, i64::MIN),
+            other => panic!("Expected Integer, received {other:?}"),
+        }
+    }
+
+    #[test]
+    fn float_to_integer_rejects_i64_upper_boundary() {
+        let error = convert_to_integer(&Value::Float(9_223_372_036_854_775_808.0)).unwrap_err();
+
+        assert!(error.contains("outside the i64 range"));
+    }
+
+    #[test]
+    fn float_to_integer_rejects_non_finite_values() {
+        for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let error = convert_to_integer(&Value::Float(value)).unwrap_err();
+            assert!(error.contains("finite float"));
+        }
+    }
+
+    #[test]
+    fn conversions_reject_wrong_runtime_types() {
+        assert!(
+            convert_to_float(&Value::Float(1.0))
+                .unwrap_err()
+                .contains("expects integer")
+        );
+
+        assert!(
+            convert_to_integer(&Value::Integer(1))
+                .unwrap_err()
+                .contains("expects float")
+        );
+    }
+}
+
+#[cfg(test)]
+mod numeric_conversion_instruction_tests {
+    use crate::runtime::interpreter::Interpreter;
+    use crate::sir::{Block, Function, Instruction, Module, Value};
+
+    #[test]
+    fn conversion_instructions_execute_through_interpreter() {
+        let mut block = Block::new("entry");
+
+        block.push(Instruction::LoadConst {
+            destination: "integer_input".into(),
+            value: Value::Integer(42),
+        });
+        block.push(Instruction::ConvertToFloat {
+            destination: "float_result".into(),
+            operand: "integer_input".into(),
+        });
+        block.push(Instruction::Call {
+            destination: None,
+            callee: "println".into(),
+            arguments: vec!["float_result".into()],
+        });
+
+        block.push(Instruction::LoadConst {
+            destination: "float_input".into(),
+            value: Value::Float(-3.9),
+        });
+        block.push(Instruction::ConvertToInteger {
+            destination: "integer_result".into(),
+            operand: "float_input".into(),
+        });
+        block.push(Instruction::Call {
+            destination: None,
+            callee: "println".into(),
+            arguments: vec!["integer_result".into()],
+        });
+
+        block.push(Instruction::Return { value: None });
+
+        let mut main = Function::new("main", vec![]);
+        main.add_block(block);
+
+        let mut module = Module::new("numeric_conversion_instruction_test");
+        module.add_function(main);
+
+        let mut interpreter = Interpreter::capturing();
+        interpreter
+            .run_module(&module)
+            .expect("conversion instructions should execute");
+
+        assert_eq!(interpreter.take_output(), "42.0\n-3\n");
     }
 }

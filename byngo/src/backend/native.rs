@@ -320,6 +320,69 @@ mod tests {
     }
 
     #[test]
+    fn native_to_integer_rejects_non_finite_float_values() {
+        for (name, value) in [
+            ("nan", Value::Float(f64::NAN)),
+            ("positive_infinity", Value::Float(f64::INFINITY)),
+            ("negative_infinity", Value::Float(f64::NEG_INFINITY)),
+        ] {
+            let execution = run_native_instructions(
+                &format!("native_to_integer_rejects_{name}"),
+                vec![
+                    Instruction::LoadConst {
+                        destination: "input".into(),
+                        value,
+                    },
+                    Instruction::ConvertToInteger {
+                        destination: "result".into(),
+                        operand: "input".into(),
+                    },
+                ],
+            );
+
+            assert_native_runtime_error(&execution, "to_integer requires a finite float");
+        }
+    }
+
+    #[test]
+    fn native_to_float_rejects_float_runtime_operand() {
+        let execution = run_native_instructions(
+            "native_to_float_rejects_float_operand",
+            vec![
+                Instruction::LoadConst {
+                    destination: "input".into(),
+                    value: Value::Float(42.5),
+                },
+                Instruction::ConvertToFloat {
+                    destination: "result".into(),
+                    operand: "input".into(),
+                },
+            ],
+        );
+
+        assert_native_runtime_error(&execution, "to_float expects integer");
+    }
+
+    #[test]
+    fn native_to_integer_rejects_integer_runtime_operand() {
+        let execution = run_native_instructions(
+            "native_to_integer_rejects_integer_operand",
+            vec![
+                Instruction::LoadConst {
+                    destination: "input".into(),
+                    value: Value::Integer(42),
+                },
+                Instruction::ConvertToInteger {
+                    destination: "result".into(),
+                    operand: "input".into(),
+                },
+            ],
+        );
+
+        assert_native_runtime_error(&execution, "to_integer expects float");
+    }
+
+    #[test]
     fn native_float_division_by_zero_returns_runtime_error() {
         let execution = run_native_instructions(
             "native_float_division_by_zero",
@@ -606,5 +669,149 @@ function main() {
 
         let stdout = result.unwrap_or_else(|error| panic!("{error}"));
         assert_eq!(stdout, "9.5\n-7.5\ntrue\n");
+    }
+
+    #[test]
+    fn native_backend_executes_explicit_numeric_conversions() {
+        use crate::compiler::Compiler;
+
+        let id = super::NEXT_TEMP.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let stem = format!("byngo-numeric-conversion-{}-{}", std::process::id(), id);
+        let source_path = std::env::temp_dir().join(format!("{stem}.s"));
+        let output_path = std::env::temp_dir().join(&stem);
+
+        let source = r#"
+program NumericConversions
+
+function main() {
+    let a = to_float(42)
+    let b = to_integer(3.9)
+    let c = to_integer(-3.9)
+    let d = to_integer(-9223372036854775808.0)
+
+    println(a)
+    println(b)
+    println(c)
+    println(d)
+}
+"#;
+
+        let result = (|| -> Result<String, String> {
+            std::fs::write(&source_path, source)
+                .map_err(|error| format!("Could not write test source: {error}"))?;
+
+            let module = Compiler::new()
+                .compile_to_sir(source_path.to_str().unwrap())
+                .map_err(|error| format!("Source compilation failed: {error:?}"))?;
+
+            NativeBackend::build(&module, &output_path)?;
+
+            let execution = Command::new(&output_path)
+                .output()
+                .map_err(|error| format!("Could not run native executable: {error}"))?;
+
+            if !execution.status.success() {
+                return Err(format!(
+                    "Native executable failed:\n{}",
+                    String::from_utf8_lossy(&execution.stderr)
+                ));
+            }
+
+            Ok(String::from_utf8_lossy(&execution.stdout).into_owned())
+        })();
+
+        let _ = std::fs::remove_file(&source_path);
+        let _ = std::fs::remove_file(&output_path);
+
+        let stdout = result.unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(stdout, "42\n3\n-3\n-9223372036854775808\n");
+    }
+
+    #[test]
+    fn native_integer_to_float_uses_ieee754_rounding() {
+        let execution = run_native_instructions(
+            "native_integer_to_float_ieee754_rounding",
+            vec![
+                Instruction::LoadConst {
+                    destination: "integer_input".into(),
+                    value: Value::Integer(i64::MAX),
+                },
+                Instruction::ConvertToFloat {
+                    destination: "converted".into(),
+                    operand: "integer_input".into(),
+                },
+                Instruction::LoadConst {
+                    destination: "expected".into(),
+                    value: Value::Float(9_223_372_036_854_775_808.0),
+                },
+                Instruction::Equal {
+                    destination: "matches".into(),
+                    left: "converted".into(),
+                    right: "expected".into(),
+                },
+                Instruction::Call {
+                    destination: None,
+                    callee: "println".into(),
+                    arguments: vec!["matches".into()],
+                },
+            ],
+        );
+
+        assert!(
+            execution.status.success(),
+            "Native executable failed: {}",
+            String::from_utf8_lossy(&execution.stderr)
+        );
+
+        assert_eq!(String::from_utf8_lossy(&execution.stdout), "true\n");
+    }
+
+    #[test]
+    fn native_backend_rejects_float_to_integer_upper_boundary() {
+        use crate::compiler::Compiler;
+
+        let id = super::NEXT_TEMP.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let stem = format!("byngo-numeric-range-{}-{}", std::process::id(), id);
+        let source_path = std::env::temp_dir().join(format!("{stem}.s"));
+        let output_path = std::env::temp_dir().join(&stem);
+
+        let source = r#"
+program NumericRangeError
+
+function main() {
+    let value = to_integer(9223372036854775808.0)
+    println(value)
+}
+"#;
+
+        let result = (|| -> Result<String, String> {
+            std::fs::write(&source_path, source)
+                .map_err(|error| format!("Could not write test source: {error}"))?;
+
+            let module = Compiler::new()
+                .compile_to_sir(source_path.to_str().unwrap())
+                .map_err(|error| format!("Source compilation failed: {error:?}"))?;
+
+            NativeBackend::build(&module, &output_path)?;
+
+            let execution = Command::new(&output_path)
+                .output()
+                .map_err(|error| format!("Could not run native executable: {error}"))?;
+
+            if execution.status.success() {
+                return Err("Expected out-of-range conversion to fail".into());
+            }
+
+            Ok(String::from_utf8_lossy(&execution.stderr).into_owned())
+        })();
+
+        let _ = std::fs::remove_file(&source_path);
+        let _ = std::fs::remove_file(&output_path);
+
+        let stderr = result.unwrap_or_else(|error| panic!("{error}"));
+        assert!(
+            stderr.contains("outside the i64 range"),
+            "Unexpected runtime error: {stderr}"
+        );
     }
 }

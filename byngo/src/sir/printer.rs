@@ -163,6 +163,20 @@ impl Printer {
                 println!("    {} = negate {}", destination, operand);
             }
 
+            Instruction::ConvertToFloat {
+                destination,
+                operand,
+            } => {
+                println!("    {} = convert_to_float {}", destination, operand);
+            }
+
+            Instruction::ConvertToInteger {
+                destination,
+                operand,
+            } => {
+                println!("    {} = convert_to_integer {}", destination, operand);
+            }
+
             Instruction::Call {
                 destination,
                 callee,

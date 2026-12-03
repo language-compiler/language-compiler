@@ -165,6 +165,30 @@ static Value negate_value(Value value) {
     return v_null();
 }
 
+static Value convert_to_float(Value value) {
+    if (value.kind != V_INT)
+        runtime_error("to_float expects integer");
+
+    return v_float((double)value.as.i);
+}
+
+static Value convert_to_integer(Value value) {
+    if (value.kind != V_FLOAT)
+        runtime_error("to_integer expects float");
+
+    if (!isfinite(value.as.f))
+        runtime_error("to_integer requires a finite float");
+
+    double truncated = trunc(value.as.f);
+
+    // -2^63 is valid; +2^63 is the exclusive upper bound.
+    if (truncated < -9223372036854775808.0 ||
+        truncated >= 9223372036854775808.0)
+        runtime_error("to_integer result is outside the i64 range");
+
+    return v_int((int64_t)truncated);
+}
+
 static bool equal_values(Value a, Value b) {
     if (a.kind != b.kind) return false;
     switch (a.kind) {
@@ -420,6 +444,14 @@ static void byngo_print(Value *args, size_t count) {
                         temps.insert(operand.clone());
                     }
                     Instruction::Negate {
+                        destination,
+                        operand,
+                    }
+                    | Instruction::ConvertToFloat {
+                        destination,
+                        operand,
+                    }
+                    | Instruction::ConvertToInteger {
                         destination,
                         operand,
                     } => {
@@ -729,6 +761,18 @@ static void byngo_print(Value *args, size_t count) {
                         operand,
                     } => {
                         format!("{} = negate_value({});", t(destination)?, t(operand)?)
+                    }
+                    Instruction::ConvertToFloat {
+                        destination,
+                        operand,
+                    } => {
+                        format!("{} = convert_to_float({});", t(destination)?, t(operand)?)
+                    }
+                    Instruction::ConvertToInteger {
+                        destination,
+                        operand,
+                    } => {
+                        format!("{} = convert_to_integer({});", t(destination)?, t(operand)?)
                     }
                     Instruction::Call {
                         destination,

@@ -389,11 +389,39 @@ impl SirBuilder {
 
                 let destination = self.new_temp();
 
-                block.push(Instruction::Call {
-                    destination: Some(destination.clone()),
-                    callee: callee_name,
-                    arguments: argument_values,
-                });
+                match callee_name.as_str() {
+                    "to_float" | "to_integer" => {
+                        if argument_values.len() != 1 {
+                            return Err(format!(
+                                "builtin '{}' expects exactly one argument",
+                                callee_name
+                            ));
+                        }
+
+                        let operand = argument_values.into_iter().next().unwrap();
+
+                        let instruction = if callee_name == "to_float" {
+                            Instruction::ConvertToFloat {
+                                destination: destination.clone(),
+                                operand,
+                            }
+                        } else {
+                            Instruction::ConvertToInteger {
+                                destination: destination.clone(),
+                                operand,
+                            }
+                        };
+
+                        block.push(instruction);
+                    }
+                    _ => {
+                        block.push(Instruction::Call {
+                            destination: Some(destination.clone()),
+                            callee: callee_name,
+                            arguments: argument_values,
+                        });
+                    }
+                }
 
                 Ok(destination)
             }

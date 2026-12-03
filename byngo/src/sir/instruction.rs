@@ -120,6 +120,16 @@ pub enum Instruction {
         operand: String,
     },
 
+    ConvertToFloat {
+        destination: String,
+        operand: String,
+    },
+
+    ConvertToInteger {
+        destination: String,
+        operand: String,
+    },
+
     // ===========================
     // Function Calls
     // ===========================

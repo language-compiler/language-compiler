@@ -233,6 +233,8 @@ impl SemanticAnalyzer {
                     CompilerError::semantic(format!("Call to undefined function '{}'", name))
                 })?;
 
+                let is_builtin = matches!(&symbol.kind, SymbolKind::Builtin);
+
                 match symbol.kind {
                     SymbolKind::Function => {
                         let expected = self.function_arities.get(name).copied().unwrap_or(0);
@@ -255,11 +257,42 @@ impl SemanticAnalyzer {
                     }
                 }
 
+                if is_builtin && (name == "to_float" || name == "to_integer") {
+                    if arguments.len() != 1 {
+                        return Err(CompilerError::semantic(format!(
+                            "Builtin '{}' expects exactly one argument, but received {}",
+                            name,
+                            arguments.len()
+                        )));
+                    }
+
+                    let argument_type = self.visit_expression(&arguments[0])?;
+
+                    let (expected, result) = if name == "to_float" {
+                        (Type::Integer, Type::Float)
+                    } else {
+                        (Type::Float, Type::Integer)
+                    };
+
+                    if argument_type.is_unknown() {
+                        return Ok(Type::Unknown);
+                    }
+
+                    if argument_type != expected {
+                        return Err(CompilerError::semantic(format!(
+                            "Builtin '{}' expects {}, but received {}",
+                            name, expected, argument_type
+                        )));
+                    }
+
+                    return Ok(result);
+                }
+
                 for argument in arguments {
                     self.visit_expression(argument)?;
                 }
 
-                // Function and builtin return signatures are added in a later stage.
+                // Other function and builtin return signatures remain generic.
                 Ok(Type::Unknown)
             }
         }
@@ -570,6 +603,89 @@ mod operator_tests {
         let expression = binary(integer(1), BinaryOperator::Equal, boolean(true));
 
         assert!(analyzer.visit_expression(&expression).is_err());
+    }
+
+    fn call(name: &str, arguments: Vec<Expression>) -> Expression {
+        Expression::Call {
+            callee: Box::new(Expression::Identifier(name.to_string())),
+            arguments,
+        }
+    }
+
+    #[test]
+    fn to_float_accepts_integer_and_returns_float() {
+        let mut analyzer = SemanticAnalyzer::new();
+        let expression = call("to_float", vec![integer(42)]);
+
+        assert_eq!(analyzer.visit_expression(&expression).unwrap(), Type::Float);
+    }
+
+    #[test]
+    fn to_integer_accepts_float_and_returns_integer() {
+        let mut analyzer = SemanticAnalyzer::new();
+        let expression = call("to_integer", vec![float(3.9)]);
+
+        assert_eq!(
+            analyzer.visit_expression(&expression).unwrap(),
+            Type::Integer
+        );
+    }
+
+    #[test]
+    fn to_float_rejects_float_argument() {
+        let mut analyzer = SemanticAnalyzer::new();
+        let expression = call("to_float", vec![float(3.5)]);
+
+        assert!(analyzer.visit_expression(&expression).is_err());
+    }
+
+    #[test]
+    fn to_integer_rejects_integer_argument() {
+        let mut analyzer = SemanticAnalyzer::new();
+        let expression = call("to_integer", vec![integer(3)]);
+
+        assert!(analyzer.visit_expression(&expression).is_err());
+    }
+
+    #[test]
+    fn numeric_conversions_require_exactly_one_argument() {
+        for name in ["to_float", "to_integer"] {
+            let mut no_args = SemanticAnalyzer::new();
+            assert!(
+                no_args.visit_expression(&call(name, vec![])).is_err(),
+                "{name} should reject zero arguments"
+            );
+
+            let mut two_args = SemanticAnalyzer::new();
+            assert!(
+                two_args
+                    .visit_expression(&call(name, vec![integer(1), integer(2)]))
+                    .is_err(),
+                "{name} should reject two arguments"
+            );
+        }
+    }
+
+    #[test]
+    fn numeric_conversion_builtin_names_cannot_be_redeclared() {
+        use crate::ast::{Block, Function, Program};
+
+        for name in ["to_float", "to_integer"] {
+            let mut analyzer = SemanticAnalyzer::new();
+            let program = Program {
+                name: "BuiltinCollisionTest".to_string(),
+                functions: vec![Function {
+                    name: name.to_string(),
+                    parameters: vec![],
+                    body: Block { statements: vec![] },
+                }],
+            };
+
+            assert!(
+                analyzer.analyze(&program).is_err(),
+                "user function '{name}' must not redeclare a conversion builtin"
+            );
+        }
     }
 }
 
