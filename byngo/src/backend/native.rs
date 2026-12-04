@@ -272,6 +272,71 @@ mod tests {
         );
     }
 
+    #[test]
+    fn native_string_length_counts_unicode_code_points() {
+        let mut instructions = Vec::new();
+
+        let cases = [
+            ("ascii", "hello"),
+            ("accented", "café"),
+            ("japanese", "こんにちは"),
+            ("emoji", "😊"),
+            ("empty", ""),
+            ("combining", "e\u{301}"),
+        ];
+
+        for (name, value) in cases {
+            let source = format!("{name}_value");
+            let result = format!("{name}_length");
+
+            instructions.push(Instruction::LoadConst {
+                destination: source.clone(),
+                value: Value::String(value.to_string()),
+            });
+            instructions.push(Instruction::StringLength {
+                destination: result.clone(),
+                operand: source,
+            });
+            instructions.push(Instruction::Call {
+                destination: None,
+                callee: "println".to_string(),
+                arguments: vec![result],
+            });
+        }
+
+        let execution = run_native_instructions("native_string_length_unicode", instructions);
+
+        assert!(
+            execution.status.success(),
+            "Native executable failed: {}",
+            String::from_utf8_lossy(&execution.stderr)
+        );
+
+        assert_eq!(
+            String::from_utf8_lossy(&execution.stdout),
+            "5\n4\n5\n1\n0\n2\n"
+        );
+    }
+
+    #[test]
+    fn native_string_length_rejects_non_string_values() {
+        let execution = run_native_instructions(
+            "native_string_length_rejects_integer",
+            vec![
+                Instruction::LoadConst {
+                    destination: "not_a_string".to_string(),
+                    value: Value::Integer(5),
+                },
+                Instruction::StringLength {
+                    destination: "result".to_string(),
+                    operand: "not_a_string".to_string(),
+                },
+            ],
+        );
+
+        assert_native_runtime_error(&execution, "len expects string");
+    }
+
     fn run_native_instructions(name: &str, instructions: Vec<Instruction>) -> std::process::Output {
         let mut block = Block::new("entry");
 

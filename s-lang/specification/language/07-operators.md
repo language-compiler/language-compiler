@@ -226,7 +226,31 @@ Expected output
 
 ---
 
-# 10. Compiler Requirements
+# 10. String Length
+
+The built-in function `len(string)` SHALL return the length of a string
+as an `Integer`.
+
+- `len` MUST receive exactly one argument.
+- The argument MUST have type `String`.
+- The return type MUST be `Integer`.
+- The length MUST count Unicode code points (Unicode scalar values).
+- The length MUST NOT count UTF-8 bytes or grapheme clusters.
+- An empty string MUST have a length of zero.
+- A base character followed by a combining mark MUST count as two code points.
+- Calls with an incorrect argument count or a non-string argument MUST be
+  rejected during semantic analysis.
+
+Examples:
+
+- `len("hello")` returns `5`.
+- `len("café")` returns `4`.
+- `len("こんにちは")` returns `5`.
+- `len("😊")` returns `1`.
+- `len("")` returns `0`.
+- `len("é")` returns `2`.
+
+# 11. Compiler Requirements
 
 ## SL-REQ-0107-001
 
@@ -242,7 +266,7 @@ The compiler SHALL reject ambiguous operator usage.
 
 ---
 
-# 11. Rationale
+# 12. Rationale
 
 Separating operator families from their canonical representation enables expressive programming while preserving deterministic compilation.
 

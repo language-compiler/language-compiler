@@ -57,6 +57,25 @@ static void runtime_error(const char *message) {
     exit(1);
 }
 
+static Value string_length(Value value) {
+    if (value.kind != V_STRING)
+        runtime_error("len expects string");
+
+    const unsigned char *cursor = (const unsigned char *)value.as.s;
+    uint64_t count = 0;
+
+    while (*cursor != '\0') {
+        if ((*cursor & 0xC0) != 0x80) {
+            if (count >= (uint64_t)INT64_MAX)
+                runtime_error("String length exceeds the integer range");
+            count++;
+        }
+        cursor++;
+    }
+
+    return v_int((int64_t)count);
+}
+
 typedef struct StringAllocation {
     char *data;
     struct StringAllocation *next;
@@ -538,6 +557,10 @@ static void byngo_print(Value *args, size_t count) {
                     | Instruction::ConvertToInteger {
                         destination,
                         operand,
+                    }
+                    | Instruction::StringLength {
+                        destination,
+                        operand,
                     } => {
                         temps.insert(destination.clone());
                         temps.insert(operand.clone());
@@ -857,6 +880,12 @@ static void byngo_print(Value *args, size_t count) {
                         operand,
                     } => {
                         format!("{} = convert_to_integer({});", t(destination)?, t(operand)?)
+                    }
+                    Instruction::StringLength {
+                        destination,
+                        operand,
+                    } => {
+                        format!("{} = string_length({});", t(destination)?, t(operand)?)
                     }
                     Instruction::Call {
                         destination,

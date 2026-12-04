@@ -256,6 +256,30 @@ impl SemanticAnalyzer {
                     }
                 }
 
+                if is_builtin && name == "len" {
+                    if arguments.len() != 1 {
+                        return Err(CompilerError::semantic(format!(
+                            "Builtin 'len' expects exactly one argument, but received {}",
+                            arguments.len()
+                        )));
+                    }
+
+                    let argument_type = self.visit_expression(&arguments[0])?;
+
+                    if argument_type.is_unknown() {
+                        return Ok(Type::Unknown);
+                    }
+
+                    if argument_type != Type::String {
+                        return Err(CompilerError::semantic(format!(
+                            "Builtin 'len' expects String, but received {}",
+                            argument_type
+                        )));
+                    }
+
+                    return Ok(Type::Integer);
+                }
+
                 if is_builtin && (name == "to_float" || name == "to_integer") {
                     if arguments.len() != 1 {
                         return Err(CompilerError::semantic(format!(
@@ -644,6 +668,60 @@ mod operator_tests {
         let expression = call("to_integer", vec![integer(3)]);
 
         assert!(analyzer.visit_expression(&expression).is_err());
+    }
+
+    #[test]
+    fn len_accepts_string_and_returns_integer() {
+        let mut analyzer = SemanticAnalyzer::new();
+        let expression = call("len", vec![string("hello")]);
+
+        assert_eq!(
+            analyzer.visit_expression(&expression).unwrap(),
+            Type::Integer
+        );
+    }
+
+    #[test]
+    fn len_rejects_non_string_argument() {
+        let mut analyzer = SemanticAnalyzer::new();
+
+        for argument in [integer(5), float(2.5), boolean(true)] {
+            assert!(
+                analyzer
+                    .visit_expression(&call("len", vec![argument]))
+                    .is_err()
+            );
+        }
+    }
+
+    #[test]
+    fn len_requires_exactly_one_argument() {
+        let mut no_args = SemanticAnalyzer::new();
+        assert!(no_args.visit_expression(&call("len", vec![])).is_err());
+
+        let mut two_args = SemanticAnalyzer::new();
+        assert!(
+            two_args
+                .visit_expression(&call("len", vec![string("a"), string("b")]))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn len_builtin_name_cannot_be_redeclared() {
+        use crate::ast::{Block, Function, Program};
+
+        let mut analyzer = SemanticAnalyzer::new();
+        let program = Program {
+            name: "LenBuiltinCollisionTest".to_string(),
+            functions: vec![Function {
+                name: "len".to_string(),
+                parameters: vec![],
+                body: Block { statements: vec![] },
+            }],
+        };
+
+        assert!(analyzer.analyze(&program).is_err());
     }
 
     #[test]

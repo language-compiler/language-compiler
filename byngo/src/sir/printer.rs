@@ -177,6 +177,13 @@ impl Printer {
                 println!("    {} = convert_to_integer {}", destination, operand);
             }
 
+            Instruction::StringLength {
+                destination,
+                operand,
+            } => {
+                println!("    {} = string_length {}", destination, operand);
+            }
+
             Instruction::Call {
                 destination,
                 callee,

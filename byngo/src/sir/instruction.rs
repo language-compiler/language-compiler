@@ -130,6 +130,11 @@ pub enum Instruction {
         operand: String,
     },
 
+    StringLength {
+        destination: String,
+        operand: String,
+    },
+
     // ===========================
     // Function Calls
     // ===========================

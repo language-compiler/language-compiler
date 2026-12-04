@@ -51,3 +51,29 @@ Expected interpreter output:
 
 The conversion functions accept exactly one argument. `to_integer` rejects
 non-finite values and results outside the signed 64-bit integer range.
+
+## String length
+
+`string_length.s` demonstrates the built-in `len(string)` function.
+
+It returns the number of Unicode code points in a string, rather than its
+UTF-8 byte count or grapheme-cluster count.
+
+Run it:
+
+```bash
+cargo run --manifest-path byngo/Cargo.toml -- run byngo/examples/string_length.s
+```
+
+Expected output:
+
+```text
+5
+4
+5
+1
+0
+2
+```
+
+The function accepts exactly one string argument and returns an integer.

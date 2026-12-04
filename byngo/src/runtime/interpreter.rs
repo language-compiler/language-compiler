@@ -371,6 +371,14 @@ impl Interpreter {
                     self.temporaries.insert(destination.clone(), result);
                 }
 
+                Instruction::StringLength {
+                    destination,
+                    operand,
+                } => {
+                    let result = string_length(self.temp(operand)?)?;
+                    self.temporaries.insert(destination.clone(), result);
+                }
+
                 Instruction::Call {
                     destination,
                     callee,
@@ -642,6 +650,21 @@ fn convert_to_integer(value: &Value) -> Result<Value, String> {
         }
         other => Err(format!(
             "Runtime: to_integer expects float, received {}",
+            type_name(other)
+        )),
+    }
+}
+
+fn string_length(value: &Value) -> Result<Value, String> {
+    match value {
+        Value::String(value) => {
+            let count = value.chars().count();
+            let count = i64::try_from(count)
+                .map_err(|_| "Runtime: string length exceeds the integer range".to_string())?;
+            Ok(Value::Integer(count))
+        }
+        other => Err(format!(
+            "Runtime: len expects string, received {}",
             type_name(other)
         )),
     }
@@ -1515,6 +1538,38 @@ mod numeric_conversion_tests {
                 .unwrap_err()
                 .contains("expects float")
         );
+    }
+}
+
+#[cfg(test)]
+mod string_length_tests {
+    use super::string_length;
+    use crate::sir::Value;
+
+    #[test]
+    fn string_length_counts_unicode_code_points() {
+        let cases = [
+            ("hello", 5),
+            ("café", 4),
+            ("こんにちは", 5),
+            ("😊", 1),
+            ("", 0),
+            ("e\u{301}", 2),
+        ];
+
+        for (input, expected) in cases {
+            assert!(
+                matches!(string_length(&Value::String(input.to_string())).unwrap(),
+                    Value::Integer(actual) if actual == expected),
+                "unexpected length for {input:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn string_length_rejects_non_string_values() {
+        assert!(string_length(&Value::Integer(5)).is_err());
+        assert!(string_length(&Value::Boolean(true)).is_err());
     }
 }
 
