@@ -201,9 +201,32 @@ Canonical
 
 Arithmetic operators SHALL NOT define natural-language aliases.
 
+# 9. String Concatenation
+
+The addition operator (`+`) SHALL concatenate two string operands.
+
+- Both operands MUST have type `String`.
+- The result MUST have type `String`.
+- Concatenation SHALL preserve the left-to-right order of both operands.
+- Empty strings MAY be concatenated with any string.
+- UTF-8 string contents MUST be preserved.
+- Mixed-type addition SHALL be rejected.
+- The subtraction, multiplication, division, and modulo operators SHALL NOT
+  accept string operands.
+
+Example
+
+    let greeting = "hello" + " " + "world"
+    println(greeting)
+
+Expected output
+
+    hello world
+
+
 ---
 
-# 9. Compiler Requirements
+# 10. Compiler Requirements
 
 ## SL-REQ-0107-001
 
@@ -219,7 +242,7 @@ The compiler SHALL reject ambiguous operator usage.
 
 ---
 
-# 10. Rationale
+# 11. Rationale
 
 Separating operator families from their canonical representation enables expressive programming while preserving deterministic compilation.
 

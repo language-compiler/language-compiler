@@ -43,7 +43,7 @@ cargo run --manifest-path byngo/Cargo.toml -- run byngo/examples/numeric_convers
 Expected interpreter output:
 
 ```text
-42.0
+42
 3
 -3
 12.5

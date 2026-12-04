@@ -649,6 +649,10 @@ fn convert_to_integer(value: &Value) -> Result<Value, String> {
 
 fn arithmetic(op: Arith, a: &Value, b: &Value) -> Result<Value, String> {
     match (a, b) {
+        (Value::String(x), Value::String(y)) if matches!(op, Arith::Add) => {
+            Ok(Value::String(format!("{x}{y}")))
+        }
+
         (Value::Integer(x), Value::Integer(y)) => {
             let result = match op {
                 Arith::Add => x.checked_add(*y),
@@ -751,7 +755,7 @@ fn equals(a: &Value, b: &Value) -> Result<bool, String> {
 fn display_value(value: &Value) -> String {
     match value {
         Value::Integer(value) => value.to_string(),
-        Value::Float(value) => format!("{:?}", value),
+        Value::Float(value) => value.to_string(),
         Value::Boolean(value) => value.to_string(),
         Value::Character(value) => value.to_string(),
         Value::String(value) => value.clone(),
@@ -794,6 +798,17 @@ mod tests {
             .run_module(module)
             .expect("module should execute");
         interpreter.take_output()
+    }
+
+    #[test]
+    fn float_display_uses_shortest_round_trip_format() {
+        assert_eq!(super::display_value(&Value::Float(42.0)), "42");
+        assert_eq!(super::display_value(&Value::Float(3.14)), "3.14");
+        assert_eq!(super::display_value(&Value::Float(-0.0)), "-0");
+        assert_eq!(
+            super::display_value(&Value::Float(1.2345678901234567)),
+            "1.2345678901234567"
+        );
     }
 
     #[test]
@@ -1174,6 +1189,50 @@ mod arithmetic_hardening_tests {
     use crate::sir::Value;
 
     #[test]
+    fn string_addition_concatenates_values() {
+        let result = arithmetic(
+            Arith::Add,
+            &Value::String("hello".into()),
+            &Value::String(" world".into()),
+        );
+
+        assert!(matches!(result, Ok(Value::String(value)) if value == "hello world"));
+    }
+
+    #[test]
+    fn string_addition_supports_empty_strings() {
+        let result = arithmetic(
+            Arith::Add,
+            &Value::String(String::new()),
+            &Value::String("byngo".into()),
+        );
+
+        assert!(matches!(result, Ok(Value::String(value)) if value == "byngo"));
+    }
+
+    #[test]
+    fn string_addition_preserves_utf8() {
+        let result = arithmetic(
+            Arith::Add,
+            &Value::String("こんにちは".into()),
+            &Value::String(" 🌍".into()),
+        );
+
+        assert!(matches!(result, Ok(Value::String(value)) if value == "こんにちは 🌍"));
+    }
+
+    #[test]
+    fn string_subtraction_is_rejected() {
+        let result = arithmetic(
+            Arith::Subtract,
+            &Value::String("hello".into()),
+            &Value::String("world".into()),
+        );
+
+        assert!(result.unwrap_err().contains("cannot apply"));
+    }
+
+    #[test]
     fn integer_addition_overflow_returns_error() {
         let result = arithmetic(Arith::Add, &Value::Integer(i64::MAX), &Value::Integer(1));
 
@@ -1509,6 +1568,6 @@ mod numeric_conversion_instruction_tests {
             .run_module(&module)
             .expect("conversion instructions should execute");
 
-        assert_eq!(interpreter.take_output(), "42.0\n-3\n");
+        assert_eq!(interpreter.take_output(), "42\n-3\n");
     }
 }

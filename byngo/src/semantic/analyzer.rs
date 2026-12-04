@@ -45,7 +45,6 @@ impl SemanticAnalyzer {
         }
 
         self.visit_program(program)?;
-        println!("Semantic analysis completed.");
         Ok(())
     }
 

@@ -595,6 +595,62 @@ mod tests {
     }
 
     #[test]
+    fn native_backend_uses_shortest_round_trip_float_formatting() {
+        let execution = run_native_instructions(
+            "native_shortest_float_formatting",
+            vec![
+                Instruction::LoadConst {
+                    destination: "whole".into(),
+                    value: Value::Float(42.0),
+                },
+                Instruction::LoadConst {
+                    destination: "decimal".into(),
+                    value: Value::Float(3.14),
+                },
+                Instruction::LoadConst {
+                    destination: "negative_zero".into(),
+                    value: Value::Float(-0.0),
+                },
+                Instruction::LoadConst {
+                    destination: "precise".into(),
+                    value: Value::Float(1.2345678901234567),
+                },
+                Instruction::Call {
+                    destination: None,
+                    callee: "println".into(),
+                    arguments: vec!["whole".into()],
+                },
+                Instruction::Call {
+                    destination: None,
+                    callee: "println".into(),
+                    arguments: vec!["decimal".into()],
+                },
+                Instruction::Call {
+                    destination: None,
+                    callee: "println".into(),
+                    arguments: vec!["negative_zero".into()],
+                },
+                Instruction::Call {
+                    destination: None,
+                    callee: "println".into(),
+                    arguments: vec!["precise".into()],
+                },
+            ],
+        );
+
+        assert!(
+            execution.status.success(),
+            "Native executable failed: {}",
+            String::from_utf8_lossy(&execution.stderr)
+        );
+
+        assert_eq!(
+            String::from_utf8_lossy(&execution.stdout),
+            "42\n3.14\n-0\n1.2345678901234567\n"
+        );
+    }
+
+    #[test]
     fn native_nan_ordering_returns_runtime_error() {
         let execution = run_native_instructions(
             "native_nan_ordering",
@@ -616,6 +672,62 @@ mod tests {
         );
 
         assert_native_runtime_error(&execution, "Cannot order NaN");
+    }
+
+    #[test]
+    fn native_backend_concatenates_strings_and_preserves_returned_values() {
+        use crate::compiler::Compiler;
+
+        let id = super::NEXT_TEMP.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let stem = format!("byngo-string-concat-{}-{}", std::process::id(), id);
+        let source_path = std::env::temp_dir().join(format!("{stem}.s"));
+        let output_path = std::env::temp_dir().join(&stem);
+
+        let source = r#"
+program StringConcatenation
+
+function make_greeting() {
+    let first = "hello"
+    return first + " " + "world"
+}
+
+function main() {
+    let greeting = make_greeting()
+    println(greeting)
+    println("" + "byngo")
+    println("こんにちは" + " 🌍")
+}
+"#;
+
+        let result = (|| -> Result<String, String> {
+            std::fs::write(&source_path, source)
+                .map_err(|error| format!("Could not write test source: {error}"))?;
+
+            let module = Compiler::new()
+                .compile_to_sir(source_path.to_str().unwrap())
+                .map_err(|error| format!("Source compilation failed: {error:?}"))?;
+
+            NativeBackend::build(&module, &output_path)?;
+
+            let execution = Command::new(&output_path)
+                .output()
+                .map_err(|error| format!("Could not run native executable: {error}"))?;
+
+            if !execution.status.success() {
+                return Err(format!(
+                    "Native executable failed:\n{}",
+                    String::from_utf8_lossy(&execution.stderr)
+                ));
+            }
+
+            Ok(String::from_utf8_lossy(&execution.stdout).into_owned())
+        })();
+
+        let _ = std::fs::remove_file(&source_path);
+        let _ = std::fs::remove_file(&output_path);
+
+        let stdout = result.unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(stdout, "hello world\nbyngo\nこんにちは 🌍\n");
     }
 
     #[test]

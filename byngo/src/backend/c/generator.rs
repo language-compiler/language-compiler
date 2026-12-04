@@ -57,6 +57,56 @@ static void runtime_error(const char *message) {
     exit(1);
 }
 
+typedef struct StringAllocation {
+    char *data;
+    struct StringAllocation *next;
+} StringAllocation;
+
+static StringAllocation *string_allocations = NULL;
+
+static Value concat_strings(const char *left, const char *right) {
+    size_t left_length = strlen(left);
+    size_t right_length = strlen(right);
+
+    if (left_length == SIZE_MAX ||
+        right_length > SIZE_MAX - left_length - 1) {
+        runtime_error("String concatenation size overflow");
+    }
+
+    char *buffer = malloc(left_length + right_length + 1);
+    if (buffer == NULL) {
+        runtime_error("Out of memory during string concatenation");
+    }
+
+    memcpy(buffer, left, left_length);
+    memcpy(buffer + left_length, right, right_length + 1);
+
+    StringAllocation *allocation = malloc(sizeof(StringAllocation));
+    if (allocation == NULL) {
+        free(buffer);
+        runtime_error("Out of memory tracking concatenated string");
+    }
+
+    allocation->data = buffer;
+    allocation->next = string_allocations;
+    string_allocations = allocation;
+
+    return v_string(buffer);
+}
+
+static void free_string_allocations(void) {
+    StringAllocation *allocation = string_allocations;
+
+    while (allocation != NULL) {
+        StringAllocation *next = allocation->next;
+        free(allocation->data);
+        free(allocation);
+        allocation = next;
+    }
+
+    string_allocations = NULL;
+}
+
 static int64_t require_int(Value v) {
     if (v.kind != V_INT) runtime_error("Expected integer");
     return v.as.i;
@@ -75,6 +125,10 @@ static bool truthy(Value v) {
 }
 
 static Value arithmetic(int op, Value a, Value b) {
+    if (op == 0 && a.kind == V_STRING && b.kind == V_STRING) {
+        return concat_strings(a.as.s, b.as.s);
+    }
+
     if (a.kind == V_FLOAT && b.kind == V_FLOAT) {
         double x = a.as.f;
         double y = b.as.f;
@@ -237,11 +291,41 @@ static Value compare_values(int op, Value a, Value b) {
     return v_bool(false);
 }
 
+static void print_float(double value) {
+    if (isnan(value)) {
+        printf("NaN");
+        return;
+    }
+
+    if (isinf(value)) {
+        printf("%s", signbit(value) ? "-inf" : "inf");
+        return;
+    }
+
+    char buffer[64];
+
+    for (int precision = 1; precision <= 17; precision++) {
+        snprintf(buffer, sizeof(buffer), "%.*g", precision, value);
+
+        char *end = NULL;
+        double parsed = strtod(buffer, &end);
+
+        if (end != buffer && *end == '\0' &&
+            memcmp(&parsed, &value, sizeof(value)) == 0) {
+            printf("%s", buffer);
+            return;
+        }
+    }
+
+    snprintf(buffer, sizeof(buffer), "%.17g", value);
+    printf("%s", buffer);
+}
+
 static void print_value(Value v) {
     switch (v.kind) {
         case V_NULL: printf("null"); break;
         case V_INT: printf("%lld", (long long)v.as.i); break;
-        case V_FLOAT: printf("%.15g", v.as.f); break;
+        case V_FLOAT: print_float(v.as.f); break;
         case V_BOOL: printf("%s", v.as.b ? "true" : "false"); break;
         case V_CHAR: putchar((int)v.as.c); break;
         case V_STRING: printf("%s", v.as.s); break;
@@ -312,7 +396,7 @@ static void byngo_print(Value *args, size_t count) {
         }
 
         output.push_str(&format!(
-            "\nint main(void) {{ (void)byngo_fn_{}(); return 0; }}\n",
+            "\nint main(void) {{ (void)byngo_fn_{}(); free_string_allocations(); return 0; }}\n",
             main_index
         ));
 
