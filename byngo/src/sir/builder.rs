@@ -390,6 +390,18 @@ impl SirBuilder {
                 let destination = self.new_temp();
 
                 match callee_name.as_str() {
+                    "typeof" => {
+                        if argument_values.len() != 1 {
+                            return Err("builtin 'typeof' expects exactly one argument".to_string());
+                        }
+
+                        let operand = argument_values.into_iter().next().unwrap();
+
+                        block.push(Instruction::TypeOf {
+                            destination: destination.clone(),
+                            operand,
+                        });
+                    }
                     "len" => {
                         if argument_values.len() != 1 {
                             return Err("builtin 'len' expects exactly one argument".to_string());

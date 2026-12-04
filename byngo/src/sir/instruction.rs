@@ -135,6 +135,11 @@ pub enum Instruction {
         operand: String,
     },
 
+    TypeOf {
+        destination: String,
+        operand: String,
+    },
+
     // ===========================
     // Function Calls
     // ===========================

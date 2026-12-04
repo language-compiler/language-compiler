@@ -57,6 +57,19 @@ static void runtime_error(const char *message) {
     exit(1);
 }
 
+static Value value_type_name(Value value) {
+    switch (value.kind) {
+        case V_INT:    return v_string("integer");
+        case V_FLOAT:  return v_string("float");
+        case V_BOOL:   return v_string("boolean");
+        case V_CHAR:   return v_string("character");
+        case V_STRING: return v_string("string");
+        case V_NULL:   return v_string("null");
+        default:       runtime_error("typeof received an invalid runtime value");
+    }
+    return v_null();
+}
+
 static Value string_length(Value value) {
     if (value.kind != V_STRING)
         runtime_error("len expects string");
@@ -561,6 +574,10 @@ static void byngo_print(Value *args, size_t count) {
                     | Instruction::StringLength {
                         destination,
                         operand,
+                    }
+                    | Instruction::TypeOf {
+                        destination,
+                        operand,
                     } => {
                         temps.insert(destination.clone());
                         temps.insert(operand.clone());
@@ -886,6 +903,12 @@ static void byngo_print(Value *args, size_t count) {
                         operand,
                     } => {
                         format!("{} = string_length({});", t(destination)?, t(operand)?)
+                    }
+                    Instruction::TypeOf {
+                        destination,
+                        operand,
+                    } => {
+                        format!("{} = value_type_name({});", t(destination)?, t(operand)?)
                     }
                     Instruction::Call {
                         destination,

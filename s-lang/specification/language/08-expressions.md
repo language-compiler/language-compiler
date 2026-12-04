@@ -87,7 +87,50 @@ Calls with zero or multiple arguments SHALL be rejected during semantic analysis
 
 ---
 
-# 5. Evaluation Requirements
+# 5. Runtime Type Inspection
+
+## 5.1 typeof
+
+The built-in function `typeof(expression)` SHALL return a `String`
+describing the runtime type of its argument.
+
+- `typeof` MUST receive exactly one argument.
+- The argument MAY have any expression type.
+- The result type MUST always be `String`, including when the argument
+  has an unresolved static type.
+- The returned type name MUST be lowercase.
+
+| Runtime value type | `typeof` result |
+|---|---|
+| Integer | `integer` |
+| Float | `float` |
+| Boolean | `boolean` |
+| Character | `character` |
+| String | `string` |
+| Null | `null` |
+
+Calls with zero or multiple arguments MUST be rejected during semantic
+analysis.
+
+Example:
+
+```text
+println(typeof(42))
+println(typeof(3.14))
+println(typeof(true))
+println(typeof("Byngo"))
+```
+
+Expected output:
+
+```text
+integer
+float
+boolean
+string
+```
+
+# 6. Evaluation Requirements
 
 ## SL-REQ-0108-001
 
@@ -107,7 +150,7 @@ Runtime conversion failures SHALL produce runtime errors rather than undefined n
 
 ---
 
-# 6. References
+# 7. References
 
 - SL-SPEC-0106 Literals
 - SL-SPEC-0107 Operators

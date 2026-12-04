@@ -184,6 +184,13 @@ impl Printer {
                 println!("    {} = string_length {}", destination, operand);
             }
 
+            Instruction::TypeOf {
+                destination,
+                operand,
+            } => {
+                println!("    {} = typeof {}", destination, operand);
+            }
+
             Instruction::Call {
                 destination,
                 callee,

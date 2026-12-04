@@ -273,6 +273,54 @@ mod tests {
     }
 
     #[test]
+    fn native_typeof_reports_all_runtime_value_types() {
+        let cases = [
+            (Value::Integer(7), "integer"),
+            (Value::Float(2.5), "float"),
+            (Value::Boolean(true), "boolean"),
+            (Value::Character('x'), "character"),
+            (Value::String("hello".to_string()), "string"),
+            (Value::Null, "null"),
+        ];
+
+        let mut instructions = Vec::new();
+
+        for (index, (value, _)) in cases.iter().enumerate() {
+            let input = format!("%input{index}");
+            let result = format!("%type{index}");
+
+            instructions.push(Instruction::LoadConst {
+                destination: input.clone(),
+                value: value.clone(),
+            });
+            instructions.push(Instruction::TypeOf {
+                destination: result.clone(),
+                operand: input,
+            });
+            instructions.push(Instruction::Call {
+                destination: None,
+                callee: "println".to_string(),
+                arguments: vec![result],
+            });
+        }
+
+        let execution = run_native_instructions("native_typeof_runtime_types", instructions);
+
+        assert!(
+            execution.status.success(),
+            "Native executable failed: {}",
+            String::from_utf8_lossy(&execution.stderr)
+        );
+
+        let expected = cases
+            .iter()
+            .map(|(_, name)| format!("{name}\n"))
+            .collect::<String>();
+
+        assert_eq!(String::from_utf8_lossy(&execution.stdout), expected);
+    }
+
+    #[test]
     fn native_string_length_counts_unicode_code_points() {
         let mut instructions = Vec::new();
 

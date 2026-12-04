@@ -256,6 +256,18 @@ impl SemanticAnalyzer {
                     }
                 }
 
+                if is_builtin && name == "typeof" {
+                    if arguments.len() != 1 {
+                        return Err(CompilerError::semantic(format!(
+                            "Builtin 'typeof' expects exactly one argument, but received {}",
+                            arguments.len()
+                        )));
+                    }
+
+                    self.visit_expression(&arguments[0])?;
+                    return Ok(Type::String);
+                }
+
                 if is_builtin && name == "len" {
                     if arguments.len() != 1 {
                         return Err(CompilerError::semantic(format!(
@@ -633,6 +645,78 @@ mod operator_tests {
             callee: Box::new(Expression::Identifier(name.to_string())),
             arguments,
         }
+    }
+
+    #[test]
+    fn typeof_accepts_supported_argument_types_and_returns_string() {
+        let cases = [integer(42), float(3.14), boolean(true), string("hello")];
+
+        for argument in cases {
+            let mut analyzer = SemanticAnalyzer::new();
+            assert_eq!(
+                analyzer
+                    .visit_expression(&call("typeof", vec![argument]))
+                    .unwrap(),
+                Type::String
+            );
+        }
+    }
+
+    #[test]
+    fn typeof_accepts_unknown_argument_type_and_returns_string() {
+        let mut analyzer = SemanticAnalyzer::new();
+        analyzer.resolver.define_variable("pending").unwrap();
+
+        let expression = call(
+            "typeof",
+            vec![Expression::Identifier("pending".to_string())],
+        );
+
+        assert_eq!(
+            analyzer.visit_expression(&expression).unwrap(),
+            Type::String
+        );
+    }
+
+    #[test]
+    fn typeof_rejects_undefined_identifier_argument() {
+        let mut analyzer = SemanticAnalyzer::new();
+        let expression = call(
+            "typeof",
+            vec![Expression::Identifier("missing".to_string())],
+        );
+
+        assert!(analyzer.visit_expression(&expression).is_err());
+    }
+
+    #[test]
+    fn typeof_requires_exactly_one_argument() {
+        let mut no_args = SemanticAnalyzer::new();
+        assert!(no_args.visit_expression(&call("typeof", vec![])).is_err());
+
+        let mut two_args = SemanticAnalyzer::new();
+        assert!(
+            two_args
+                .visit_expression(&call("typeof", vec![integer(1), string("two")]))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn typeof_builtin_name_cannot_be_redeclared() {
+        use crate::ast::{Block, Function, Program};
+
+        let mut analyzer = SemanticAnalyzer::new();
+        let program = Program {
+            name: "TypeOfBuiltinCollisionTest".to_string(),
+            functions: vec![Function {
+                name: "typeof".to_string(),
+                parameters: vec![],
+                body: Block { statements: vec![] },
+            }],
+        };
+
+        assert!(analyzer.analyze(&program).is_err());
     }
 
     #[test]

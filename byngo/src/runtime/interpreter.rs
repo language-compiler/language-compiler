@@ -379,6 +379,14 @@ impl Interpreter {
                     self.temporaries.insert(destination.clone(), result);
                 }
 
+                Instruction::TypeOf {
+                    destination,
+                    operand,
+                } => {
+                    let result = Value::String(type_name(self.temp(operand)?).to_string());
+                    self.temporaries.insert(destination.clone(), result);
+                }
+
                 Instruction::Call {
                     destination,
                     callee,
@@ -1624,5 +1632,64 @@ mod numeric_conversion_instruction_tests {
             .expect("conversion instructions should execute");
 
         assert_eq!(interpreter.take_output(), "42\n-3\n");
+    }
+}
+
+#[cfg(test)]
+mod typeof_tests {
+    use crate::runtime::Interpreter;
+    use crate::sir::{Block, Function, Instruction, Module, Value};
+
+    #[test]
+    fn typeof_instruction_reports_all_runtime_value_types() {
+        let cases = [
+            (Value::Integer(7), "integer"),
+            (Value::Float(2.5), "float"),
+            (Value::Boolean(true), "boolean"),
+            (Value::Character('x'), "character"),
+            (Value::String("hello".to_string()), "string"),
+            (Value::Null, "null"),
+        ];
+
+        let mut block = Block::new("entry");
+
+        for (index, (value, _)) in cases.iter().enumerate() {
+            let input = format!("%input{index}");
+            let result = format!("%type{index}");
+
+            block.push(Instruction::LoadConst {
+                destination: input.clone(),
+                value: value.clone(),
+            });
+            block.push(Instruction::TypeOf {
+                destination: result.clone(),
+                operand: input,
+            });
+            block.push(Instruction::Call {
+                destination: None,
+                callee: "println".to_string(),
+                arguments: vec![result],
+            });
+        }
+
+        block.push(Instruction::Return { value: None });
+
+        let mut main = Function::new("main", vec![]);
+        main.add_block(block);
+
+        let mut module = Module::new("typeof_runtime_types");
+        module.add_function(main);
+
+        let mut interpreter = Interpreter::capturing();
+        interpreter
+            .run_module(&module)
+            .expect("typeof should execute for every runtime value kind");
+
+        let expected = cases
+            .iter()
+            .map(|(_, name)| format!("{name}\n"))
+            .collect::<String>();
+
+        assert_eq!(interpreter.take_output(), expected);
     }
 }

@@ -52,6 +52,34 @@ Expected interpreter output:
 The conversion functions accept exactly one argument. `to_integer` rejects
 non-finite values and results outside the signed 64-bit integer range.
 
+## Runtime type inspection
+
+`type_of.s` demonstrates the built-in `typeof(expression)` function.
+
+It returns the lowercase runtime type name as a string. It accepts exactly
+one argument of any type and always returns a string. Supported runtime type
+names are `integer`, `float`, `boolean`, `character`, `string`, and `null`.
+
+Run it:
+
+```bash
+cargo run --manifest-path byngo/Cargo.toml -- run byngo/examples/type_of.s
+```
+
+Expected interpreter output:
+
+```text
+integer
+float
+boolean
+string
+This function has no explicit return value.
+null
+```
+
+The example uses a function without an explicit return value to demonstrate
+the `null` runtime type.
+
 ## String length
 
 `string_length.s` demonstrates the built-in `len(string)` function.
