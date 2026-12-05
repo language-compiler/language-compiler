@@ -591,3 +591,100 @@ function main() {
 
     let _ = std::fs::remove_dir_all(&directory);
 }
+
+#[test]
+fn normalization_runs_for_root_and_imported_modules() {
+    let directory = temporary_directory("normalization");
+    let source = directory.join("main.s");
+    let module = directory.join("math.s");
+    let executable = directory.join("normalized-program");
+
+    std::fs::write(
+        &source,
+        r#"
+program NormalizerIntegration
+import math
+
+function main() {
+    let user = 0
+    user becomes 7
+    set user to 9
+
+    if (user equals 9) {
+        println(math.equals(user))
+    }
+
+    if (user greater than 8) {
+        println("normalized")
+    }
+}
+"#,
+    )
+    .expect("should write root source");
+
+    std::fs::write(
+        &module,
+        r#"
+module math
+
+function equals(value) {
+    return value
+}
+
+function positive(value) {
+    if (value is greater than 0) {
+        return value
+    }
+    return 0
+}
+"#,
+    )
+    .expect("should write imported module");
+
+    let cli = env!("CARGO_BIN_EXE_byngo");
+
+    let interpreted = Command::new(cli)
+        .arg("run")
+        .arg(&source)
+        .output()
+        .expect("should run interpreter");
+
+    assert!(
+        interpreted.status.success(),
+        "Interpreter failed:\n{}",
+        String::from_utf8_lossy(&interpreted.stderr)
+    );
+
+    assert_eq!(
+        String::from_utf8_lossy(&interpreted.stdout),
+        "9\nnormalized\n"
+    );
+
+    let build = Command::new(cli)
+        .arg("build")
+        .arg(&source)
+        .arg("-o")
+        .arg(&executable)
+        .output()
+        .expect("should run native compiler");
+
+    assert!(
+        build.status.success(),
+        "Native compilation failed:\n{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+
+    let native = Command::new(&executable)
+        .output()
+        .expect("should run native executable");
+
+    assert!(
+        native.status.success(),
+        "Native execution failed:\n{}",
+        String::from_utf8_lossy(&native.stderr)
+    );
+
+    assert_eq!(String::from_utf8_lossy(&native.stdout), "9\nnormalized\n");
+
+    let _ = std::fs::remove_dir_all(&directory);
+}

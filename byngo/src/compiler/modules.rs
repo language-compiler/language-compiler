@@ -26,7 +26,8 @@ struct LoadState {
 fn parse_source(path: &Path) -> CompilerResult<crate::ast::ParsedSource> {
     let display_path = path.to_string_lossy();
     let source = SourceReader::read(display_path.as_ref())?;
-    let mut lexer = Lexer::new(&source);
+    let normalized = crate::normalizer::Normalizer::normalize(&source)?;
+    let mut lexer = Lexer::new(&normalized);
     let tokens = lexer.tokenize()?;
     let mut parser = Parser::new(tokens);
     parser.parse()

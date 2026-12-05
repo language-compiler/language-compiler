@@ -6,6 +6,7 @@ use crate::lexer::token::Token;
 use crate::lexer::token_builder::TokenBuilder;
 use crate::lexer::token_kind::TokenKind;
 
+use crate::lexer::scanners::comment::CommentScanner;
 use crate::lexer::scanners::{
     identifier::IdentifierScanner, number::NumberScanner, operator::OperatorScanner,
     punctuation::PunctuationScanner, string::StringScanner,
@@ -36,6 +37,16 @@ impl Lexer {
                 break;
             }
             let ch = self.cursor.peek().unwrap();
+
+            if ch == '/' && self.cursor.peek_next() == Some('/') {
+                CommentScanner::scan(&mut self.cursor)?;
+                continue;
+            }
+
+            if ch == '/' && self.cursor.peek_next() == Some('*') {
+                CommentScanner::scan_block(&mut self.cursor)?;
+                continue;
+            }
 
             if StringScanner::can_scan(ch) {
                 tokens.push(StringScanner::scan(&mut self.cursor)?);
