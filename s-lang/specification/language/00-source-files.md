@@ -1,7 +1,7 @@
 ---
 Title: Source Files
 Document ID: SL-SPEC-0100
-Version: 0.1.0
+Version: 0.2.0
 Status: Draft
 Repository: language-compiler/s-lang
 Project: S-Lang Programming Language
@@ -10,7 +10,7 @@ Compiler: Byngo
 
 # Source Files
 
-> "A source file is the smallest compilable unit of S-Lang source code."
+> "A source file is the smallest independently processed unit of S-Lang source code."
 
 ---
 
@@ -31,6 +31,7 @@ This document specifies:
 - file validity
 - line endings
 - Unicode support
+- source location preservation
 - compiler requirements
 
 It does not define lexical grammar or syntax.
@@ -41,17 +42,15 @@ It does not define lexical grammar or syntax.
 
 ## SL-REQ-0100
 
-S-Lang source files MUST use the `.slg` file extension.
+S-Lang source files MUST use the `.s` file extension.
 
 Examples:
 
-main.slg
+main.s
 
-network.slg
+math.s
 
-memory.slg
-
----
+network.s
 
 ## SL-REQ-0101
 
@@ -59,15 +58,11 @@ Source files MUST be encoded using UTF-8.
 
 No other encoding is considered valid.
 
----
-
 ## SL-REQ-0102
 
 Compilers MUST reject malformed UTF-8.
 
 The diagnostic MUST identify the file and byte position where decoding failed.
-
----
 
 ## SL-REQ-0103
 
@@ -75,15 +70,11 @@ Compilers MUST accept both LF and CRLF line endings.
 
 Internally, compilers SHOULD normalize line endings.
 
----
-
 ## SL-REQ-0104
 
 Source files MAY contain Unicode characters.
 
 The lexical specification defines where Unicode is permitted.
-
----
 
 ## SL-REQ-0105
 
@@ -91,13 +82,9 @@ Source files MUST contain only valid S-Lang lexical elements.
 
 Invalid bytes or malformed sequences SHALL produce a diagnostic.
 
----
-
 ## SL-REQ-0106
 
 Every source file SHALL be processed independently before module resolution.
-
----
 
 ## SL-REQ-0107
 
@@ -111,35 +98,35 @@ Every token SHALL retain:
 
 This information is required for diagnostics.
 
----
-
 ## SL-REQ-0108
 
 A source file MAY be empty.
 
 An empty file is considered syntactically valid but defines no declarations.
 
----
-
 ## SL-REQ-0109
 
-Compilers MUST NOT infer hidden declarations from file names.
+Compilers MUST NOT infer module declarations from file names.
 
-The contents of the source file define its semantics.
+The contents of the source file define its module identity.
 
 ---
 
 # 4. File Organization
 
-A typical source file consists of:
+A source file may contain:
 
-- optional documentation
-- module declaration
+- a program declaration
+- a module declaration
 - imports
 - declarations
-- executable code (where permitted)
+- executable code, where permitted
 
-The exact ordering is defined by later specifications.
+A program source file defines the program entry point.
+
+A module source file defines a reusable module.
+
+The exact declaration ordering and syntax are defined by the module and program specifications.
 
 ---
 
@@ -152,20 +139,21 @@ A conforming compiler SHALL:
 - report invalid encodings
 - normalize supported line endings
 - tokenize source text according to the lexical specification
+- preserve the identity of each source file during compilation
 
 ---
 
 # 6. Examples
 
-Valid
+Valid source filenames:
 
-main.slg
+main.s
 
-math.slg
+math.s
 
-network.slg
+network.s
 
-Invalid
+Invalid source filenames:
 
 main.txt
 
@@ -179,8 +167,9 @@ script.py
 
 Using one standard encoding improves portability and simplifies tooling.
 
-Using one official extension allows editors, build systems, and package managers
-to recognize S-Lang source code consistently.
+Using one official extension allows editors, build systems, and package managers to recognize S-Lang source code consistently.
+
+Explicit module declarations prevent compilers from relying on filenames to determine program semantics.
 
 ---
 
@@ -195,4 +184,3 @@ Future specifications may define:
 - build manifests
 
 These extensions SHALL NOT alter the definition of a source file.
-
