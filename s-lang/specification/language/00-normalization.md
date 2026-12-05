@@ -1,7 +1,7 @@
 ---
 Title: Source Normalization
 Document ID: SL-SPEC-0100
-Version: 0.1.0
+Version: 0.2.0
 Status: Draft
 Repository: language-compiler/s-lang
 Project: S-Lang Programming Language
@@ -11,17 +11,24 @@ Category: Language Standard
 
 # Source Normalization
 
-> S-Lang accepts expressive human-friendly syntax while compiling a single canonical language.
+> S-Lang supports a defined set of human-friendly syntax variants that are
+> converted into canonical syntax before lexical analysis.
 
 ---
 
 # 1. Purpose
 
-Before lexical analysis begins, every S-Lang source file SHALL pass through the Source Normalizer.
+Every S-Lang source file SHALL pass through the Source Normalizer before
+lexical analysis.
 
-The Source Normalizer converts every valid language variant into one canonical representation.
+The Source Normalizer converts supported human-friendly expressions into
+canonical S-Lang syntax.
 
-The lexer, parser, semantic analyzer, optimizer and code generator SHALL operate only on canonical S-Lang.
+The lexer, parser, semantic analyzer, optimizer and code generator SHALL
+operate on the normalized source representation.
+
+Normalization SHALL be deterministic and SHALL NOT change the intended
+semantics of a supported expression.
 
 ---
 
@@ -29,31 +36,39 @@ The lexer, parser, semantic analyzer, optimizer and code generator SHALL operate
 
 The normalization system exists to:
 
-- Make programming feel natural.
-- Reduce typing.
-- Allow spoken-style programming.
+- Support a defined set of natural-language-inspired syntax variants.
 - Keep the compiler deterministic.
-- Eliminate ambiguity.
+- Keep the parser focused on canonical syntax.
+- Reject ambiguous expressions instead of guessing their meaning.
+- Preserve useful source locations for diagnostics.
+
+Normalization is rule-based. It SHALL NOT depend on artificial intelligence,
+probabilistic interpretation, or runtime guesses about programmer intent.
 
 ---
 
 # 3. Core Principle
 
-Many expressions.
+Many supported expressions.
 
 One meaning.
 
 One canonical representation.
 
+The normalizer SHALL implement only explicitly supported language forms.
+It SHALL NOT treat arbitrary natural-language sentences as valid S-Lang.
+
 ---
 
 # 4. Compilation Pipeline
+
+The source compilation pipeline SHALL follow this order:
 
 Source Code
 
 ↓
 
-Source Normalizer
+Source Normalization and Ambiguity Validation
 
 ↓
 
@@ -61,11 +76,11 @@ Canonical S-Lang
 
 ↓
 
-Lexer
+Lexical Analysis
 
 ↓
 
-Parser
+Parsing
 
 ↓
 
@@ -83,95 +98,136 @@ Optimization
 
 Code Generation
 
----
+The ambiguity checks described in this specification are performed by the
+Source Normalizer. They are not a separate compiler stage in the current
+implementation.
 
-# 5. Canonical Representation
-
-Every language feature SHALL have exactly one canonical representation.
-
-Example
-
-Accepted
-
-age equals 18
-
-age is equal to 18
-
-age equal to 18
-
-age == 18
-
-Canonical
-
-age == 18
+Normalization SHALL run for the root program and every imported module
+before that source file is passed to the lexer.
 
 ---
 
-Accepted
+# 5. Supported Canonical Forms
 
-user becomes admin
+The following sections define the syntax variants currently supported by
+Byngo's Source Normalizer.
 
-set user to admin
+## 5.1 Equality
 
-user = admin
+The following forms SHALL normalize to the equality operator `==`:
 
-Canonical
+| Accepted source form | Canonical form |
+|---|---|
+| `age equals 18` | `age == 18` |
+| `age equals to 18` | `age == 18` |
+| `age equal to 18` | `age == 18` |
+| `age is equal to 18` | `age == 18` |
+| `age == 18` | `age == 18` |
 
-user = admin
+The natural-language forms SHALL be recognized only when they occur between
+valid expression-shaped operands.
 
----
+## 5.2 Greater Than
 
-# 6. Language Families
+The following forms SHALL normalize to the greater-than operator `>`:
 
-A language family is a collection of equivalent source expressions that normalize to one canonical operation.
+| Accepted source form | Canonical form |
+|---|---|
+| `age greater than 18` | `age > 18` |
+| `age is greater than 18` | `age > 18` |
+| `age > 18` | `age > 18` |
 
-Examples
+## 5.3 Assignment
 
-Assignment Family
+The following forms SHALL normalize to the assignment operator `=`:
 
-=
+| Accepted source form | Canonical form |
+|---|---|
+| `user becomes admin` | `user = admin` |
+| `user = admin` | `user = admin` |
 
-becomes
+The statement form:
 
-set to
+`set user to admin`
 
-assign
+SHALL normalize to:
 
-↓
+`user = admin`
 
-=
+The `set ... to ...` form is recognized only at a statement boundary, such
+as the beginning of a source line or immediately after an opening block
+brace, subject to the normalizer's expression-context checks.
 
-Equality Family
-
-==
-
-equals
-
-equals to
-
-equal to
-
-is equal to
-
-↓
-
-==
-
-Greater Than Family
-
->
-
-greater than
-
-is greater than
-
-↓
-
->
+The word `assign` is not a supported normalization keyword in this version.
 
 ---
 
-# 7. Compiler Requirements
+# 6. Matching Rules
+
+The current implementation follows these rules:
+
+1. Natural-language keywords are case-sensitive and use lowercase spelling.
+2. Words within a multi-word normalization phrase must be separated by
+   horizontal whitespace (spaces or tabs).
+3. A recognized operator phrase must occur in an expression-shaped context.
+4. Qualified function names SHALL NOT be rewritten.
+5. Function declarations and ordinary identifiers SHALL NOT be rewritten.
+6. Text inside double-quoted strings SHALL NOT be rewritten.
+7. Text inside line comments and block comments SHALL NOT be rewritten.
+8. Existing canonical operators SHALL remain unchanged.
+
+The normalizer recognizes the supported forms defined in Section 5. It does
+not perform general natural-language parsing.
+
+---
+
+# 7. Ambiguity Handling
+
+A source expression is ambiguous when its intended operation cannot be
+determined from the supported syntax rules.
+
+For example:
+
+`user is admin`
+
+This form is ambiguous because `is` does not identify a single supported
+operation in this context.
+
+The normalizer SHALL reject this expression rather than infer equality,
+assignment, membership, or another meaning.
+
+The diagnostic SHALL identify the ambiguous expression and report its
+source line and column.
+
+The compiler reports an error. It does not interactively request clarification
+from the programmer.
+
+Explicit forms such as:
+
+`user equals admin`
+
+or:
+
+`user == admin`
+
+SHALL be used when equality is intended.
+
+---
+
+# 8. Source Position Preservation
+
+The current normalizer SHALL preserve source byte length and newline
+positions when applying supported replacements.
+
+This allows later compiler stages and diagnostics to retain useful
+correspondence with the original source positions.
+
+Normalization diagnostics SHALL calculate line and column information from
+the original source text.
+
+---
+
+# 9. Compiler Requirements
 
 ## SL-REQ-0100-001
 
@@ -179,101 +235,66 @@ Normalization SHALL occur before lexical analysis.
 
 ## SL-REQ-0100-002
 
-Normalization SHALL NOT change program semantics.
+Normalization SHALL NOT change the intended semantics of supported source
+expressions.
 
 ## SL-REQ-0100-003
 
-Every accepted expression SHALL normalize into exactly one canonical form.
+Every accepted normalization form SHALL map to exactly one canonical form.
 
 ## SL-REQ-0100-004
 
-Compilers SHALL reject ambiguous source expressions.
+Ambiguous expressions SHALL be rejected rather than guessed.
+
+## SL-REQ-0100-005
+
+Strings, comments, identifiers, and qualified function names SHALL be
+preserved during normalization.
+
+## SL-REQ-0100-006
+
+Normalization SHALL be deterministic and SHALL NOT depend on
+probabilistic interpretation.
+
+## SL-REQ-0100-007
+
+The normalizer SHALL preserve source byte length and newline positions for
+the currently supported replacements.
+
+## SL-REQ-0100-008
+
+Normalization SHALL be applied consistently to the root source file and
+all imported module source files.
 
 ---
 
-# 8. Rationale
+# 10. Implementation Scope
 
-Separating human syntax from compiler syntax allows S-Lang to remain expressive without increasing parser complexity.
+This specification documents the normalization forms implemented in the
+current Byngo compiler.
 
-The parser only understands one language.
+Adding a new natural-language form requires:
 
-The programmer may write several equivalent forms.
+1. Defining its exact canonical meaning.
+2. Defining the contexts in which it is valid.
+3. Ensuring it cannot rewrite strings, comments, identifiers, or qualified
+   names unintentionally.
+4. Defining how ambiguous uses are handled.
+5. Adding unit tests for accepted forms, rejected forms, and preservation
+   behavior.
+6. Updating this specification to document the new form.
 
-
----
-
-# 9. Intent Analysis
-
-Before normalization begins, the compiler SHALL perform Intent Analysis.
-
-Intent Analysis determines whether a source construct expresses one and only one valid semantic meaning.
-
-If multiple interpretations are possible, compilation SHALL fail.
-
-Intent Analysis SHALL be deterministic.
-
-Intent Analysis SHALL NOT rely on probabilistic systems, artificial intelligence, or implementation-specific heuristics.
+No unsupported syntax SHALL be considered part of the language merely
+because it appears in an example or proposal.
 
 ---
 
-# 10. Intent Ambiguity
+# 11. Rationale
 
-A source construct is ambiguous when more than one valid interpretation exists.
+Separating supported human-friendly syntax from canonical compiler syntax
+allows S-Lang to offer expressive source forms without increasing parser
+complexity.
 
-Example
-
-Invalid
-
-user is admin
-
-Possible meanings
-
-- Equality comparison
-- Assignment
-- Role membership
-- Type relationship
-
-Because the intent is ambiguous, the compiler SHALL reject the source and request clarification.
-
----
-
-# 11. Compilation Pipeline
-
-Source Code
-
-↓
-
-Intent Analysis
-
-↓
-
-Source Normalization
-
-↓
-
-Canonical S-Lang
-
-↓
-
-Lexer
-
-↓
-
-Parser
-
-↓
-
-AST
-
-↓
-
-Semantic Analysis
-
-↓
-
-Optimization
-
-↓
-
-Code Generation
-
+The normalizer owns the conversion rules and ambiguity checks. The lexer
+and parser receive canonical source syntax and do not need to understand
+the human-friendly variants.
