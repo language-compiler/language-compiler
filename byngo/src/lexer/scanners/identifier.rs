@@ -37,6 +37,7 @@ impl IdentifierScanner {
             // Program Structure
             //=====================================
             "program" => TokenKind::Program,
+            "module" => TokenKind::Module,
             "function" => TokenKind::Function,
             "import" => TokenKind::Import,
 

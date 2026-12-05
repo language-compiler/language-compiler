@@ -7,3 +7,5 @@ pub mod stage;
 pub mod stages;
 
 pub use compiler::Compiler;
+
+pub mod modules;

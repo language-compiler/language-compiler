@@ -28,8 +28,7 @@ function main() {
 }
 "#;
 
-    std::fs::write(&source_path, source)
-        .expect("should write temporary Byngo source");
+    std::fs::write(&source_path, source).expect("should write temporary Byngo source");
 
     let cli = env!("CARGO_BIN_EXE_byngo");
 

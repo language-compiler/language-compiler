@@ -12,6 +12,7 @@ pub enum TokenKind {
     // S-Lang Keywords
     //=========================================
     Program,
+    Module,
     Function,
 
     Let,

@@ -8,7 +8,8 @@ pub struct Parser {
     cursor: ParserCursor,
 }
 use crate::ast::{
-    BinaryOperator, Block, Expression, Function, Literal, Program, Statement, UnaryOperator,
+    BinaryOperator, Block, Expression, Function, Literal, ParsedSource, Program, Statement,
+    UnaryOperator,
 };
 
 use crate::parser::precedence::Precedence;
@@ -130,22 +131,61 @@ impl Parser {
         })
     }
 
-    pub fn parse(&mut self) -> CompilerResult<Program> {
+    pub fn parse(&mut self) -> CompilerResult<ParsedSource> {
         self.parse_program()
     }
 
-    fn parse_program(&mut self) -> CompilerResult<Program> {
-        self.expect(TokenKind::Program)?;
+    fn parse_program(&mut self) -> CompilerResult<ParsedSource> {
+        let (name, module_name) = if self.matches(TokenKind::Program) {
+            let name = self.expect(TokenKind::Identifier)?.lexeme;
+            (name, None)
+        } else if self.matches(TokenKind::Module) {
+            let name = self.parse_qualified_name()?;
+            (name.clone(), Some(name))
+        } else {
+            return Err(CompilerError::parser(
+                "Source must begin with a 'program' or 'module' declaration",
+            ));
+        };
 
-        let name = self.expect(TokenKind::Identifier)?.lexeme;
+        let mut imports = Vec::new();
+
+        while self.matches(TokenKind::Import) {
+            imports.push(self.parse_qualified_name()?);
+        }
 
         let mut functions = Vec::new();
 
         while !self.matches(TokenKind::EOF) {
+            if self
+                .peek()
+                .is_some_and(|token| token.kind == TokenKind::Import)
+            {
+                return Err(CompilerError::parser(
+                    "Imports must appear immediately after the program or module declaration",
+                ));
+            }
+
             functions.push(self.parse_function()?);
         }
 
-        Ok(Program { name, functions })
+        Ok(ParsedSource {
+            program: Program { name, functions },
+            module_name,
+            imports,
+        })
+    }
+
+    fn parse_qualified_name(&mut self) -> CompilerResult<String> {
+        let mut name = self.expect(TokenKind::Identifier)?.lexeme;
+
+        while self.matches(TokenKind::Dot) {
+            let part = self.expect(TokenKind::Identifier)?.lexeme;
+            name.push('.');
+            name.push_str(&part);
+        }
+
+        Ok(name)
     }
 
     fn parse_function(&mut self) -> CompilerResult<Function> {
@@ -273,8 +313,26 @@ impl Parser {
     fn parse_call_expression(&mut self) -> CompilerResult<Expression> {
         let mut expr = self.parse_primary()?;
 
-        while self.matches(TokenKind::LeftParen) {
-            expr = self.finish_call(expr)?;
+        loop {
+            if self.matches(TokenKind::Dot) {
+                let member = self.expect(TokenKind::Identifier)?.lexeme;
+
+                match &mut expr {
+                    Expression::Identifier(name) => {
+                        name.push('.');
+                        name.push_str(&member);
+                    }
+                    _ => {
+                        return Err(CompilerError::parser(
+                            "Qualified access must start with an identifier",
+                        ));
+                    }
+                }
+            } else if self.matches(TokenKind::LeftParen) {
+                expr = self.finish_call(expr)?;
+            } else {
+                break;
+            }
         }
 
         Ok(expr)
@@ -580,5 +638,54 @@ mod float_literal_tests {
     #[test]
     fn rejects_radix_integer_without_digits() {
         assert!(parse_value("0x").is_err());
+    }
+
+    #[test]
+    fn parses_qualified_function_call() {
+        let expression = parse_value("math.add(10, 20)").unwrap();
+
+        match expression {
+            Expression::Call { callee, arguments } => {
+                assert!(matches!(
+                    *callee,
+                    Expression::Identifier(ref name) if name == "math.add"
+                ));
+                assert_eq!(arguments.len(), 2);
+            }
+            other => panic!("Expected function call, found {:?}", other),
+        }
+    }
+
+    #[test]
+    fn parses_nested_qualified_function_call() {
+        let expression = parse_value("geometry.vector.normalize(10)").unwrap();
+
+        match expression {
+            Expression::Call { callee, arguments } => {
+                assert!(matches!(
+                    *callee,
+                    Expression::Identifier(ref name)
+                        if name == "geometry.vector.normalize"
+                ));
+                assert_eq!(arguments.len(), 1);
+            }
+            other => panic!("Expected function call, found {:?}", other),
+        }
+    }
+
+    #[test]
+    fn preserves_unqualified_function_call() {
+        let expression = parse_value("add(10, 20)").unwrap();
+
+        match expression {
+            Expression::Call { callee, arguments } => {
+                assert!(matches!(
+                    *callee,
+                    Expression::Identifier(ref name) if name == "add"
+                ));
+                assert_eq!(arguments.len(), 2);
+            }
+            other => panic!("Expected function call, found {:?}", other),
+        }
     }
 }

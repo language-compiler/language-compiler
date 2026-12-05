@@ -1,9 +1,6 @@
 use crate::core::result::CompilerResult;
-use crate::lexer::lexer::Lexer;
-use crate::parser::Parser;
 use crate::semantic::SemanticAnalyzer;
 use crate::sir::SirBuilder;
-use crate::source::SourceReader;
 
 pub struct Compiler;
 
@@ -13,13 +10,7 @@ impl Compiler {
     }
 
     pub fn compile_to_sir(&self, path: &str) -> CompilerResult<crate::sir::Module> {
-        let source = SourceReader::read(path)?;
-
-        let mut lexer = Lexer::new(&source);
-        let tokens = lexer.tokenize()?;
-
-        let mut parser = Parser::new(tokens);
-        let ast = parser.parse()?;
+        let ast = super::modules::load_program(path)?;
 
         let mut semantic = SemanticAnalyzer::new();
         semantic.analyze(&ast)?;
