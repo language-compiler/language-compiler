@@ -699,7 +699,12 @@ fn arithmetic(op: Arith, a: &Value, b: &Value) -> Result<Value, String> {
                     if *y == 0 {
                         return Err("Runtime: modulo by zero".to_string());
                     }
-                    x.checked_rem(*y)
+
+                    if *x == i64::MIN && *y == -1 {
+                        Some(0)
+                    } else {
+                        x.checked_rem(*y)
+                    }
                 }
             };
 
@@ -1282,6 +1287,17 @@ mod arithmetic_hardening_tests {
         let result = arithmetic(Arith::Modulo, &Value::Integer(10), &Value::Integer(0));
 
         assert!(result.unwrap_err().contains("modulo by zero"));
+    }
+
+    #[test]
+    fn integer_minimum_modulo_negative_one_returns_zero() {
+        let result = arithmetic(
+            Arith::Modulo,
+            &Value::Integer(i64::MIN),
+            &Value::Integer(-1),
+        );
+
+        assert!(matches!(result, Ok(Value::Integer(0))));
     }
 
     #[test]

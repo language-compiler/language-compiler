@@ -136,7 +136,8 @@ impl SemanticAnalyzer {
 
                     BinaryOperator::Subtract
                     | BinaryOperator::Multiply
-                    | BinaryOperator::Divide => match (&left_type, &right_type) {
+                    | BinaryOperator::Divide
+                    | BinaryOperator::Modulo => match (&left_type, &right_type) {
                         (Type::Integer, Type::Integer) => Type::Integer,
                         (Type::Float, Type::Float) => Type::Float,
                         _ => {

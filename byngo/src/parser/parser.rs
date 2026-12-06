@@ -479,9 +479,10 @@ impl Parser {
         let mut left = self.parse_unary()?;
 
         while self.current_precedence() > precedence {
+            let operator_precedence = self.current_precedence();
             let operator = self.advance().unwrap().kind.clone();
 
-            let right = self.parse_binary_expression(self.current_precedence())?;
+            let right = self.parse_binary_expression(operator_precedence)?;
 
             left = Expression::Binary {
                 left: Box::new(left),
@@ -494,6 +495,7 @@ impl Parser {
                     TokenKind::Star => BinaryOperator::Multiply,
 
                     TokenKind::Slash => BinaryOperator::Divide,
+                    TokenKind::Percent => BinaryOperator::Modulo,
 
                     TokenKind::EqualEqual => BinaryOperator::Equal,
                     TokenKind::BangEqual => BinaryOperator::NotEqual,

@@ -1,7 +1,7 @@
 ---
 Title: Operators
 Document ID: SL-SPEC-0107
-Version: 0.1.0
+Version: 0.2.0
 Status: Draft
 Repository: language-compiler/s-lang
 Project: S-Lang Programming Language
@@ -17,9 +17,12 @@ Category: Language Standard
 
 # 1. Purpose
 
-This specification defines the canonical operators of S-Lang together with their accepted language families.
+This specification defines the canonical operators of S-Lang, their
+operand requirements, accepted natural-language forms, and precedence.
 
-Before lexical analysis, all accepted operator forms SHALL normalize to their canonical operator.
+Natural-language forms supported by the compiler SHALL be normalized
+before lexical analysis. Forms not listed as supported SHALL NOT be
+assumed to be aliases.
 
 ---
 
@@ -29,179 +32,207 @@ Every operator SHALL:
 
 - Have exactly one semantic meaning.
 - Belong to one operator family.
-- Normalize to one canonical representation.
+- Use one canonical representation.
+- Have defined operand requirements.
 - Never rely on compiler guessing.
 
 ---
 
-# 3. Assignment Family
+# 3. Assignment
 
-Canonical
+Canonical operator
 
-=
+`=`
 
-Accepted forms
+Supported forms:
 
-=
-becomes
-set to
-assign
+- `=`
+- `becomes`
+- `set variable to expression` (statement form)
 
-Example
+Examples:
 
-age becomes 18
-
-↓
-
+```slang
 age = 18
+age becomes 18
+set age to 18
+```
+
+The natural-language statement form `set variable to expression` is
+recognized only at a statement boundary.
+
+Assignment is not a binary arithmetic or comparison operator.
+
+The word `assign` is not currently a supported normalization alias.
 
 ---
 
-# 4. Equality Family
+# 4. Equality
 
-Canonical
+Canonical operator
 
-==
+`==`
 
-Accepted forms
+Supported forms:
 
-==
-equals
-equals to
-equal to
-is equal to
+- `==`
+- `equals`
+- `equals to`
+- `equal to`
+- `is equal to`
 
-Example
+Example:
 
+```slang
 age is equal to 18
+```
 
-↓
+Normalizes to:
 
+```slang
 age == 18
+```
+
+Equality operands MUST have matching types.
 
 ---
 
-# 5. Inequality Family
+# 5. Inequality
 
-Canonical
+Canonical operator
 
-!=
+`!=`
 
-Accepted forms
+Supported form:
 
-!=
-is not equal to
-not equal to
-does not equal
+- `!=`
 
----
+Natural-language inequality phrases such as `is not equal to`,
+`not equal to`, and `does not equal` are not currently supported
+normalization aliases.
 
-# 6. Comparison Families
-
-Greater Than
-
->
-
-Accepted
-
->
-greater than
-is greater than
+Inequality operands MUST have matching types.
 
 ---
 
-Less Than
+# 6. Comparison Operators
 
-<
+Comparison operators:
 
-Accepted
+| Operator | Meaning |
+|---|---|
+| `<` | Less than |
+| `<=` | Less than or equal |
+| `>` | Greater than |
+| `>=` | Greater than or equal |
 
-<
-less than
-is less than
+The currently supported natural-language forms for greater-than are:
 
----
+- `greater than`
+- `is greater than`
 
-Greater Than Or Equal
+Example:
 
->=
+```slang
+age is greater than 18
+```
 
-Accepted
+Normalizes to:
 
->=
-greater than or equal to
-is greater than or equal to
-at least
+```slang
+age > 18
+```
 
----
+Other natural-language comparison phrases, including `at least`,
+`at most`, `less than`, and `greater than or equal to`, are not
+currently supported normalization aliases.
 
-Less Than Or Equal
-
-<=
-
-Accepted
-
-<=
-less than or equal to
-is less than or equal to
-at most
-
----
-
-# 7. Logical Families
-
-AND
-
-Canonical
-
-&&
-
-Accepted
-
-&&
-and
+Comparison operands MUST have matching numeric types (`Integer` or
+`Float`). Comparison expressions return `Boolean`.
 
 ---
 
-OR
+# 7. Logical Operators
 
-Canonical
+| Operator | Meaning |
+|---|---|
+| `&&` | Logical AND |
+| `||` | Logical OR |
+| `!` | Logical NOT |
 
-||
+Logical AND and OR require Boolean operands and return Boolean values.
 
-Accepted
+Logical NOT requires a Boolean operand and returns a Boolean value.
 
-||
-or
+The words `and`, `or`, and `not` are not currently supported
+normalization aliases. Use the canonical symbols.
 
----
-
-NOT
-
-Canonical
-
-!
-
-Accepted
-
-!
-not
+Short-circuit evaluation is not specified by this version of the
+language contract.
 
 ---
 
 # 8. Arithmetic Operators
 
-Canonical
+| Operator | Meaning |
+|---|---|
+| `+` | Addition |
+| `-` | Subtraction |
+| `*` | Multiplication |
+| `/` | Division |
+| `%` | Modulo (remainder) |
 
-+
--
-*
-/
-%
+Arithmetic operators do not define natural-language aliases.
 
-Arithmetic operators SHALL NOT define natural-language aliases.
+## 8.1 Operand requirements
 
-# 9. String Concatenation
+- Addition accepts matching `Integer` operands, matching `Float`
+  operands, or two `String` operands.
+- Subtraction, multiplication, division, and modulo accept matching
+  numeric operands (`Integer` or `Float`).
+- Mixed numeric types are not implicitly converted by these operators.
+- Division by zero MUST produce a runtime error.
+- Modulo by zero MUST produce a runtime error.
+- Integer arithmetic overflow MUST be reported as a runtime error.
+
+Modulo is supported throughout the source-language pipeline,
+including the AST, parser, semantic analyzer, SIR builder,
+interpreter, and native backend.
+
+---
+
+# 9. Operator Precedence and Associativity
+
+Operators are evaluated according to the following precedence levels,
+from lowest to highest:
+
+| Precedence | Operators |
+|---|---|
+| 1 | `||` |
+| 2 | `&&` |
+| 3 | `==`, `!=` |
+| 4 | `<`, `<=`, `>`, `>=` |
+| 5 | `+`, `-` |
+| 6 | `*`, `/`, `%` |
+| 7 | Unary `-`, `!` |
+| 8 | Function calls and primary expressions |
+
+Binary operators at the same precedence level are left-associative.
+
+Parentheses MAY be used to explicitly group expressions and override
+the normal precedence order.
+
+Examples:
+
+```slang
+let result = 2 + 3 * 4
+let grouped = (2 + 3) * 4
+let valid = age > 18 && active == true
+```
+
+---
+
+# 10. String Concatenation
 
 The addition operator (`+`) SHALL concatenate two string operands.
 
@@ -211,22 +242,25 @@ The addition operator (`+`) SHALL concatenate two string operands.
 - Empty strings MAY be concatenated with any string.
 - UTF-8 string contents MUST be preserved.
 - Mixed-type addition SHALL be rejected.
-- The subtraction, multiplication, division, and modulo operators SHALL NOT
-  accept string operands.
+- Subtraction, multiplication, division, and modulo SHALL NOT accept
+  string operands.
 
-Example
+Example:
 
-    let greeting = "hello" + " " + "world"
-    println(greeting)
+```slang
+let greeting = "hello" + " " + "world"
+println(greeting)
+```
 
-Expected output
+Expected output:
 
-    hello world
-
+```text
+hello world
+```
 
 ---
 
-# 10. String Length
+# 11. String Length
 
 The built-in function `len(string)` SHALL return the length of a string
 as an `Integer`.
@@ -237,9 +271,10 @@ as an `Integer`.
 - The length MUST count Unicode code points (Unicode scalar values).
 - The length MUST NOT count UTF-8 bytes or grapheme clusters.
 - An empty string MUST have a length of zero.
-- A base character followed by a combining mark MUST count as two code points.
-- Calls with an incorrect argument count or a non-string argument MUST be
-  rejected during semantic analysis.
+- A base character followed by a combining mark MUST count as two code
+  points.
+- Calls with an incorrect argument count or a non-string argument MUST
+  be rejected during semantic analysis.
 
 Examples:
 
@@ -250,11 +285,34 @@ Examples:
 - `len("")` returns `0`.
 - `len("é")` returns `2`.
 
-# 11. Compiler Requirements
+---
+
+# 12. Compound Assignment Tokens
+
+The lexer recognizes the following compound-assignment tokens:
+
+- `+=`
+- `-=`
+- `*=`
+- `/=`
+
+These tokens are not currently implemented as source-level assignment
+operators throughout the parser, AST, semantic analyzer, and SIR
+pipeline.
+
+Their recognition by the lexer alone SHALL NOT be interpreted as
+language-level support.
+
+Compound assignment is reserved for a future language revision.
+
+---
+
+# 13. Compiler Conformance Requirements
 
 ## SL-REQ-0107-001
 
-Every accepted operator SHALL normalize to exactly one canonical operator.
+Every supported natural-language operator form SHALL normalize to
+exactly one canonical operator representation.
 
 ## SL-REQ-0107-002
 
@@ -264,9 +322,44 @@ An operator SHALL belong to exactly one operator family.
 
 The compiler SHALL reject ambiguous operator usage.
 
+## SL-REQ-0107-004
+
+The parser SHALL implement the precedence and associativity defined
+in this specification.
+
+## SL-REQ-0107-005
+
+The compiler SHALL validate operator operand types before execution.
+
+## SL-REQ-0107-006
+
+Every operator defined as supported by this specification SHALL be
+implemented consistently in the interpreter and native backend.
+
 ---
 
-# 12. Rationale
+# 14. Implementation Conformance Notes
 
-Separating operator families from their canonical representation enables expressive programming while preserving deterministic compilation.
+The following implementation notes summarize current support and known gaps:
 
+- Modulo is supported through the source-level AST, parser, semantic
+  analyzer, SIR builder, interpreter, and native backend.
+- Compound-assignment tokens are recognized by the lexer but are not
+  implemented as source-level operators.
+- Natural-language normalization supports only the forms explicitly
+  listed in this specification.
+- Short-circuit behavior for logical operators remains unspecified.
+
+These notes distinguish implemented operator support from features
+that remain reserved for future language revisions.
+
+---
+
+# 15. Rationale
+
+Separating operator families from their canonical representations
+enables expressive programming while preserving deterministic
+compilation.
+
+Explicit precedence, associativity, and operand requirements allow
+the interpreter and native backend to implement consistent behavior.

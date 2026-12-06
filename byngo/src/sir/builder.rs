@@ -302,6 +302,11 @@ impl SirBuilder {
                         left: left_value,
                         right: right_value,
                     },
+                    BinaryOperator::Modulo => Instruction::Modulo {
+                        destination: destination.clone(),
+                        left: left_value,
+                        right: right_value,
+                    },
                     BinaryOperator::Equal => Instruction::Equal {
                         destination: destination.clone(),
                         left: left_value,
