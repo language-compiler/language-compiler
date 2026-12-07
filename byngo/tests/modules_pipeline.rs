@@ -688,3 +688,91 @@ function positive(value) {
 
     let _ = std::fs::remove_dir_all(&directory);
 }
+
+#[test]
+fn duplicate_function_name_inside_module_is_rejected() {
+    let directory = temporary_directory("duplicate-module-function");
+
+    std::fs::write(
+        directory.join("main.s"),
+        "program DuplicateModuleFunctionTest\nimport math\nfunction main() {}\n",
+    )
+    .expect("should write root source");
+
+    std::fs::write(
+        directory.join("math.s"),
+        r#"
+module math
+
+function add(left, right) {
+    return left + right
+}
+
+function add(first, second) {
+    return first + second
+}
+"#,
+    )
+    .expect("should write math module");
+
+    let (success, diagnostic) = module_check_result(&directory.join("main.s"));
+
+    assert!(
+        !success,
+        "Duplicate qualified function declarations should be rejected"
+    );
+    assert!(
+        !diagnostic.is_empty(),
+        "Expected a diagnostic for the duplicate module function"
+    );
+
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[test]
+fn different_modules_can_define_functions_with_the_same_local_name() {
+    let directory = temporary_directory("same-local-function-name");
+
+    let source = directory.join("main.s");
+
+    std::fs::write(
+        &source,
+        r#"
+program SameLocalFunctionNameTest
+import alpha
+import beta
+
+function main() {
+    println(alpha.value() + beta.value())
+}
+"#,
+    )
+    .expect("should write root source");
+
+    std::fs::write(
+        directory.join("alpha.s"),
+        "module alpha\nfunction value() { return 20 }\n",
+    )
+    .expect("should write alpha module");
+
+    std::fs::write(
+        directory.join("beta.s"),
+        "module beta\nfunction value() { return 22 }\n",
+    )
+    .expect("should write beta module");
+
+    let result = Command::new(env!("CARGO_BIN_EXE_byngo"))
+        .arg("run")
+        .arg(&source)
+        .output()
+        .expect("should run interpreter");
+
+    assert!(
+        result.status.success(),
+        "Same local function names in separate modules should be allowed:\n{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&result.stdout), "42\n");
+
+    let _ = std::fs::remove_dir_all(&directory);
+}
