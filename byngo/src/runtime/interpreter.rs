@@ -1156,9 +1156,15 @@ mod tests {
             &["value"],
             vec![make_block(
                 "entry",
-                vec![Instruction::Return {
-                    value: Some("value".into()),
-                }],
+                vec![
+                    Instruction::LoadVariable {
+                        destination: "identity_value".into(),
+                        name: "value".into(),
+                    },
+                    Instruction::Return {
+                        value: Some("identity_value".into()),
+                    },
+                ],
             )],
         );
 
