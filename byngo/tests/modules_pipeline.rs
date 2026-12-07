@@ -777,7 +777,6 @@ function main() {
     let _ = std::fs::remove_dir_all(&directory);
 }
 
-
 #[test]
 fn module_cannot_access_root_program_functions_unqualified() {
     let directory = temporary_directory("root-function-visibility");
