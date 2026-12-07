@@ -5,6 +5,7 @@ pub struct CGenerator;
 
 impl CGenerator {
     pub fn generate(module: &Module) -> Result<String, String> {
+        crate::sir::SirVerifier::verify_module(module)?;
         if !module.functions.iter().any(|f| f.name == "main") {
             return Err("Native build requires a main() function".into());
         }

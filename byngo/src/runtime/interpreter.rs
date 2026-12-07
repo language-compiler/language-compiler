@@ -117,6 +117,7 @@ impl Interpreter {
     }
 
     pub fn run_module(&mut self, module: &Module) -> Result<(), String> {
+        crate::sir::SirVerifier::verify_module(module)?;
         self.variables.clear();
         self.temporaries.clear();
         self.steps = 0;
