@@ -1056,3 +1056,66 @@ mod block_scope_tests {
         assert!(analyzer.resolver.resolve("after_error").is_some());
     }
 }
+
+#[cfg(test)]
+mod function_name_validation_tests {
+    use super::SemanticAnalyzer;
+    use crate::ast::{Block, Expression, Function, Literal, Program, Statement};
+
+    fn function(name: &str, parameters: Vec<&str>, statements: Vec<Statement>) -> Function {
+        Function {
+            name: name.to_string(),
+            parameters: parameters.into_iter().map(str::to_string).collect(),
+            body: Block { statements },
+        }
+    }
+
+    fn program(functions: Vec<Function>) -> Program {
+        Program {
+            name: "FunctionValidationTest".to_string(),
+            functions,
+        }
+    }
+
+    fn let_statement(name: &str) -> Statement {
+        Statement::Let {
+            name: name.to_string(),
+            value: Expression::Literal(Literal::Integer(1)),
+        }
+    }
+
+    #[test]
+    fn rejects_duplicate_function_names() {
+        let program = program(vec![
+            function("calculate", vec![], vec![]),
+            function("calculate", vec![], vec![]),
+        ]);
+
+        let mut analyzer = SemanticAnalyzer::new();
+        assert!(analyzer.analyze(&program).is_err());
+    }
+
+    #[test]
+    fn rejects_local_name_matching_parameter() {
+        let program = program(vec![function(
+            "main",
+            vec!["value"],
+            vec![let_statement("value")],
+        )]);
+
+        let mut analyzer = SemanticAnalyzer::new();
+        assert!(analyzer.analyze(&program).is_err());
+    }
+
+    #[test]
+    fn rejects_duplicate_function_body_locals() {
+        let program = program(vec![function(
+            "main",
+            vec![],
+            vec![let_statement("value"), let_statement("value")],
+        )]);
+
+        let mut analyzer = SemanticAnalyzer::new();
+        assert!(analyzer.analyze(&program).is_err());
+    }
+}

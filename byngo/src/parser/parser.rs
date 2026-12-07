@@ -691,3 +691,19 @@ mod float_literal_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod function_parameter_validation_tests {
+    use super::Parser;
+    use crate::lexer::lexer::Lexer;
+
+    #[test]
+    fn rejects_duplicate_parameter_names() {
+        let source = "program Test function main(value, value) {}";
+        let mut lexer = Lexer::new(source);
+        let tokens = lexer.tokenize().unwrap();
+        let mut parser = Parser::new(tokens);
+
+        assert!(parser.parse().is_err());
+    }
+}
