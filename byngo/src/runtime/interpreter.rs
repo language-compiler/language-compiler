@@ -1,6 +1,7 @@
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::fmt;
+use std::io;
 
 use crate::sir::{Block, Function, Instruction, Module, Value};
 
@@ -73,6 +74,8 @@ pub struct Interpreter {
     variables: HashMap<String, Value>,
     temporaries: HashMap<String, Value>,
     output: Option<String>,
+    input: Option<String>,
+    input_offset: usize,
     step_limit: Option<u64>,
     steps: u64,
     depth: usize,
@@ -90,6 +93,8 @@ impl Interpreter {
             variables: HashMap::new(),
             temporaries: HashMap::new(),
             output: None,
+            input: None,
+            input_offset: 0,
             step_limit: None,
             steps: 0,
             depth: 0,
@@ -100,6 +105,12 @@ impl Interpreter {
         let mut interpreter = Self::new();
         interpreter.output = Some(String::new());
         interpreter
+    }
+
+    pub fn with_input(mut self, input: impl Into<String>) -> Self {
+        self.input = Some(input.into());
+        self.input_offset = 0;
+        self
     }
 
     pub fn with_step_limit(mut self, limit: u64) -> Self {
@@ -406,6 +417,34 @@ impl Interpreter {
                             self.builtin_print(&values);
                             Some(Value::Null)
                         }
+                        "input" => {
+                            if !values.is_empty() {
+                                return Err(format!(
+                                    "Runtime: input expects no arguments, received {}",
+                                    values.len()
+                                ));
+                            }
+                            Some(Value::String(self.builtin_input()?))
+                        }
+                        "panic" => {
+                            if values.len() != 1 {
+                                return Err(format!(
+                                    "Runtime: panic expects exactly one argument, received {}",
+                                    values.len()
+                                ));
+                            }
+                            match &values[0] {
+                                Value::String(message) => {
+                                    return Err(format!("Runtime: {}", message));
+                                }
+                                other => {
+                                    return Err(format!(
+                                        "Runtime: panic expects string, received {}",
+                                        type_name(other)
+                                    ));
+                                }
+                            }
+                        }
                         _ => Some(
                             self.call_user(module, callee, values)?
                                 .unwrap_or(Value::Null),
@@ -491,6 +530,39 @@ impl Interpreter {
         self.temporaries = saved_temporaries;
 
         result
+    }
+
+    fn builtin_input(&mut self) -> Result<String, String> {
+        if let Some(input) = &self.input {
+            if self.input_offset >= input.len() {
+                return Ok(String::new());
+            }
+
+            let remaining = &input[self.input_offset..];
+            let end = remaining.find('\n').unwrap_or(remaining.len());
+            let mut line = remaining[..end].to_string();
+            self.input_offset += end + if end < remaining.len() { 1 } else { 0 };
+
+            if line.ends_with('\r') {
+                line.pop();
+            }
+
+            return Ok(line);
+        }
+
+        let mut line = String::new();
+        io::stdin()
+            .read_line(&mut line)
+            .map_err(|error| format!("Runtime: failed to read input: {}", error))?;
+
+        if line.ends_with('\n') {
+            line.pop();
+            if line.ends_with('\r') {
+                line.pop();
+            }
+        }
+
+        Ok(line)
     }
 
     fn builtin_print(&mut self, arguments: &[Value]) {
@@ -1714,5 +1786,91 @@ mod typeof_tests {
             .collect::<String>();
 
         assert_eq!(interpreter.take_output(), expected);
+    }
+}
+
+#[cfg(test)]
+mod input_panic_builtin_tests {
+    use super::Interpreter;
+    use crate::sir::{Block, Function, Instruction, Module, Value};
+
+    #[test]
+    fn input_reads_a_line_and_returns_it_as_a_string() {
+        let mut main = Function::new("main", vec![]);
+        let mut entry = Block::new("entry");
+        entry.push(Instruction::Call {
+            destination: Some("line".into()),
+            callee: "input".into(),
+            arguments: vec![],
+        });
+        entry.push(Instruction::Call {
+            destination: None,
+            callee: "println".into(),
+            arguments: vec!["line".into()],
+        });
+        entry.push(Instruction::Return { value: None });
+        main.add_block(entry);
+
+        let mut module = Module::new("input_builtin_test");
+        module.add_function(main);
+
+        let mut interpreter = Interpreter::capturing().with_input("hello world\nsecond line\n");
+        interpreter
+            .run_module(&module)
+            .expect("input should execute");
+        assert_eq!(interpreter.take_output(), "hello world\n");
+    }
+
+    #[test]
+    fn input_returns_empty_string_at_end_of_input() {
+        let mut main = Function::new("main", vec![]);
+        let mut entry = Block::new("entry");
+        entry.push(Instruction::Call {
+            destination: Some("line".into()),
+            callee: "input".into(),
+            arguments: vec![],
+        });
+        entry.push(Instruction::Call {
+            destination: None,
+            callee: "println".into(),
+            arguments: vec!["line".into()],
+        });
+        entry.push(Instruction::Return { value: None });
+        main.add_block(entry);
+
+        let mut module = Module::new("empty_input_test");
+        module.add_function(main);
+
+        let mut interpreter = Interpreter::capturing().with_input("");
+        interpreter
+            .run_module(&module)
+            .expect("EOF should return empty input");
+        assert_eq!(interpreter.take_output(), "\n");
+    }
+
+    #[test]
+    fn panic_returns_a_runtime_error_with_its_message() {
+        let mut main = Function::new("main", vec![]);
+        let mut entry = Block::new("entry");
+        entry.push(Instruction::LoadConst {
+            destination: "message".into(),
+            value: Value::String("intentional failure".into()),
+        });
+        entry.push(Instruction::Call {
+            destination: None,
+            callee: "panic".into(),
+            arguments: vec!["message".into()],
+        });
+        entry.push(Instruction::Return { value: None });
+        main.add_block(entry);
+
+        let mut module = Module::new("panic_builtin_test");
+        module.add_function(main);
+
+        let error = Interpreter::new().run_module(&module).unwrap_err();
+        assert!(
+            error.contains("intentional failure"),
+            "unexpected error: {error}"
+        );
     }
 }
