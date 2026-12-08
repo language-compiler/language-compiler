@@ -257,6 +257,36 @@ impl SemanticAnalyzer {
                     }
                 }
 
+                if is_builtin && name == "input" {
+                    if !arguments.is_empty() {
+                        return Err(CompilerError::semantic(format!(
+                            "Builtin 'input' expects no arguments, but received {}",
+                            arguments.len()
+                        )));
+                    }
+
+                    return Ok(Type::String);
+                }
+
+                if is_builtin && name == "panic" {
+                    if arguments.len() != 1 {
+                        return Err(CompilerError::semantic(format!(
+                            "Builtin 'panic' expects exactly one argument, but received {}",
+                            arguments.len()
+                        )));
+                    }
+
+                    let argument_type = self.visit_expression(&arguments[0])?;
+                    if !argument_type.is_unknown() && argument_type != Type::String {
+                        return Err(CompilerError::semantic(format!(
+                            "Builtin 'panic' expects String, but received {}",
+                            argument_type
+                        )));
+                    }
+
+                    return Ok(Type::Unknown);
+                }
+
                 if is_builtin && name == "typeof" {
                     if arguments.len() != 1 {
                         return Err(CompilerError::semantic(format!(
@@ -1117,5 +1147,71 @@ mod function_name_validation_tests {
 
         let mut analyzer = SemanticAnalyzer::new();
         assert!(analyzer.analyze(&program).is_err());
+    }
+}
+
+#[cfg(test)]
+mod input_panic_builtin_tests {
+    use super::SemanticAnalyzer;
+    use crate::ast::{Expression, Literal};
+    use crate::semantic::type_system::Type;
+
+    fn call(name: &str, arguments: Vec<Expression>) -> Expression {
+        Expression::Call {
+            callee: Box::new(Expression::Identifier(name.to_string())),
+            arguments,
+        }
+    }
+
+    fn string(value: &str) -> Expression {
+        Expression::Literal(Literal::String(value.to_string()))
+    }
+
+    fn integer(value: i64) -> Expression {
+        Expression::Literal(Literal::Integer(value))
+    }
+
+    #[test]
+    fn input_takes_no_arguments_and_returns_string() {
+        let mut analyzer = SemanticAnalyzer::new();
+        assert_eq!(
+            analyzer.visit_expression(&call("input", vec![])).unwrap(),
+            Type::String
+        );
+
+        let mut analyzer = SemanticAnalyzer::new();
+        assert!(
+            analyzer
+                .visit_expression(&call("input", vec![string("unexpected")]))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn panic_requires_exactly_one_string_argument() {
+        let mut analyzer = SemanticAnalyzer::new();
+        assert_eq!(
+            analyzer
+                .visit_expression(&call("panic", vec![string("stop")]))
+                .unwrap(),
+            Type::Unknown
+        );
+
+        let mut analyzer = SemanticAnalyzer::new();
+        assert!(analyzer.visit_expression(&call("panic", vec![])).is_err());
+
+        let mut analyzer = SemanticAnalyzer::new();
+        assert!(
+            analyzer
+                .visit_expression(&call("panic", vec![string("one"), string("two")]))
+                .is_err()
+        );
+
+        let mut analyzer = SemanticAnalyzer::new();
+        assert!(
+            analyzer
+                .visit_expression(&call("panic", vec![integer(1)]))
+                .is_err()
+        );
     }
 }
