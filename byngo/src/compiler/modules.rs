@@ -67,6 +67,12 @@ pub fn load_program(path: &str) -> CompilerResult<Program> {
                 .map(move |function| format!("{}.{}", module.name, function.name))
         })
         .collect();
+    let root_function_names: HashSet<String> = root
+        .program
+        .functions
+        .iter()
+        .map(|function| function.name.clone())
+        .collect();
 
     let mut combined_functions = root.program.functions.clone();
 
@@ -83,7 +89,12 @@ pub fn load_program(path: &str) -> CompilerResult<Program> {
         for function in &mut module.functions {
             rewrite_local_calls(&mut function.body, &module.name, &local_functions);
 
-            validate_block_calls(&function.body, &allowed_modules, &qualified_functions)?;
+            validate_block_calls(
+                &function.body,
+                &allowed_modules,
+                &qualified_functions,
+                &root_function_names,
+            )?;
 
             function.name = format!("{}.{}", module.name, function.name);
             combined_functions.push(function.clone());
@@ -92,8 +103,14 @@ pub fn load_program(path: &str) -> CompilerResult<Program> {
 
     let root_allowed: HashSet<String> = root.imports.iter().cloned().collect();
 
+    let no_forbidden_unqualified_functions = HashSet::new();
     for function in &root.program.functions {
-        validate_block_calls(&function.body, &root_allowed, &qualified_functions)?;
+        validate_block_calls(
+            &function.body,
+            &root_allowed,
+            &qualified_functions,
+            &no_forbidden_unqualified_functions,
+        )?;
     }
 
     Ok(Program {
@@ -273,6 +290,7 @@ fn validate_block_calls(
     block: &Block,
     allowed_modules: &HashSet<String>,
     qualified_functions: &HashSet<String>,
+    forbidden_unqualified_functions: &HashSet<String>,
 ) -> CompilerResult<()> {
     for statement in &block.statements {
         match statement {
@@ -280,25 +298,60 @@ fn validate_block_calls(
             | Statement::Assign { value, .. }
             | Statement::Return(value)
             | Statement::Expression(value) => {
-                validate_expression_calls(value, allowed_modules, qualified_functions)?;
+                validate_expression_calls(
+                    value,
+                    allowed_modules,
+                    qualified_functions,
+                    forbidden_unqualified_functions,
+                )?;
             }
             Statement::If {
                 condition,
                 then_block,
                 else_block,
             } => {
-                validate_expression_calls(condition, allowed_modules, qualified_functions)?;
-                validate_block_calls(then_block, allowed_modules, qualified_functions)?;
+                validate_expression_calls(
+                    condition,
+                    allowed_modules,
+                    qualified_functions,
+                    forbidden_unqualified_functions,
+                )?;
+                validate_block_calls(
+                    then_block,
+                    allowed_modules,
+                    qualified_functions,
+                    forbidden_unqualified_functions,
+                )?;
                 if let Some(block) = else_block {
-                    validate_block_calls(block, allowed_modules, qualified_functions)?;
+                    validate_block_calls(
+                        block,
+                        allowed_modules,
+                        qualified_functions,
+                        forbidden_unqualified_functions,
+                    )?;
                 }
             }
             Statement::While { condition, body } => {
-                validate_expression_calls(condition, allowed_modules, qualified_functions)?;
-                validate_block_calls(body, allowed_modules, qualified_functions)?;
+                validate_expression_calls(
+                    condition,
+                    allowed_modules,
+                    qualified_functions,
+                    forbidden_unqualified_functions,
+                )?;
+                validate_block_calls(
+                    body,
+                    allowed_modules,
+                    qualified_functions,
+                    forbidden_unqualified_functions,
+                )?;
             }
             Statement::Loop { body } => {
-                validate_block_calls(body, allowed_modules, qualified_functions)?;
+                validate_block_calls(
+                    body,
+                    allowed_modules,
+                    qualified_functions,
+                    forbidden_unqualified_functions,
+                )?;
             }
             Statement::Break | Statement::Continue => {}
         }
@@ -311,17 +364,40 @@ fn validate_expression_calls(
     expression: &Expression,
     allowed_modules: &HashSet<String>,
     qualified_functions: &HashSet<String>,
+    forbidden_unqualified_functions: &HashSet<String>,
 ) -> CompilerResult<()> {
     match expression {
         Expression::Binary { left, right, .. } => {
-            validate_expression_calls(left, allowed_modules, qualified_functions)?;
-            validate_expression_calls(right, allowed_modules, qualified_functions)?;
+            validate_expression_calls(
+                left,
+                allowed_modules,
+                qualified_functions,
+                forbidden_unqualified_functions,
+            )?;
+            validate_expression_calls(
+                right,
+                allowed_modules,
+                qualified_functions,
+                forbidden_unqualified_functions,
+            )?;
         }
         Expression::Unary { operand, .. } => {
-            validate_expression_calls(operand, allowed_modules, qualified_functions)?;
+            validate_expression_calls(
+                operand,
+                allowed_modules,
+                qualified_functions,
+                forbidden_unqualified_functions,
+            )?;
         }
         Expression::Call { callee, arguments } => {
             if let Expression::Identifier(name) = &**callee {
+                if !name.contains('.') && forbidden_unqualified_functions.contains(name) {
+                    return Err(CompilerError::semantic(format!(
+                        "Root-program function '{}' is not accessible from an imported module when called without a module qualifier",
+                        name
+                    )));
+                }
+
                 if let Some((module_name, _)) = name.rsplit_once('.') {
                     if !allowed_modules.contains(module_name) {
                         return Err(CompilerError::semantic(format!(
@@ -340,7 +416,12 @@ fn validate_expression_calls(
             }
 
             for argument in arguments {
-                validate_expression_calls(argument, allowed_modules, qualified_functions)?;
+                validate_expression_calls(
+                    argument,
+                    allowed_modules,
+                    qualified_functions,
+                    forbidden_unqualified_functions,
+                )?;
             }
         }
         Expression::Literal(_) | Expression::Identifier(_) => {}

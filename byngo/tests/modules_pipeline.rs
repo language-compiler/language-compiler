@@ -776,3 +776,50 @@ function main() {
 
     let _ = std::fs::remove_dir_all(&directory);
 }
+
+#[test]
+fn module_cannot_access_root_program_functions_unqualified() {
+    let directory = temporary_directory("root-function-visibility");
+
+    std::fs::write(
+        directory.join("main.s"),
+        r#"
+program RootFunctionVisibilityTest
+import math
+
+function secret() {
+    return 42
+}
+
+function main() {
+    println(math.value())
+}
+"#,
+    )
+    .expect("should write root source");
+
+    std::fs::write(
+        directory.join("math.s"),
+        r#"
+module math
+
+function value() {
+    return secret()
+}
+"#,
+    )
+    .expect("should write math module");
+
+    let (success, diagnostic) = module_check_result(&directory.join("main.s"));
+
+    assert!(
+        !success,
+        "An imported module must not access root-program functions by unqualified name"
+    );
+    assert!(
+        diagnostic.contains("Root-program function 'secret' is not accessible"),
+        "Unexpected diagnostic:\n{diagnostic}"
+    );
+
+    let _ = std::fs::remove_dir_all(&directory);
+}
