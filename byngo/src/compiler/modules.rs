@@ -87,7 +87,12 @@ pub fn load_program(path: &str) -> CompilerResult<Program> {
         allowed_modules.insert(module.name.clone());
 
         for function in &mut module.functions {
-            rewrite_local_calls(&mut function.body, &module.name, &local_functions);
+            rewrite_local_calls(
+                &mut function.body,
+                &module.name,
+                &local_functions,
+                &function.parameters,
+            );
 
             validate_block_calls(
                 &function.body,
@@ -226,32 +231,65 @@ fn load_module(
     Ok(())
 }
 
-fn rewrite_local_calls(block: &mut Block, module_name: &str, local_functions: &HashSet<String>) {
+fn rewrite_local_calls(
+    block: &mut Block,
+    module_name: &str,
+    local_functions: &HashSet<String>,
+    parameters: &[String],
+) {
+    let mut shadowed_names: HashSet<String> = parameters.iter().cloned().collect();
+    rewrite_block_local_calls(block, module_name, local_functions, &mut shadowed_names);
+}
+
+fn rewrite_block_local_calls(
+    block: &mut Block,
+    module_name: &str,
+    local_functions: &HashSet<String>,
+    shadowed_names: &mut HashSet<String>,
+) {
     for statement in &mut block.statements {
         match statement {
-            Statement::Let { value, .. }
-            | Statement::Assign { value, .. }
+            Statement::Let { name, value } => {
+                // The semantic analyzer defines a let binding before analyzing its initializer.
+                shadowed_names.insert(name.clone());
+                rewrite_expression(value, module_name, local_functions, shadowed_names);
+            }
+            Statement::Assign { value, .. }
             | Statement::Return(value)
             | Statement::Expression(value) => {
-                rewrite_expression(value, module_name, local_functions);
+                rewrite_expression(value, module_name, local_functions, shadowed_names);
             }
             Statement::If {
                 condition,
                 then_block,
                 else_block,
             } => {
-                rewrite_expression(condition, module_name, local_functions);
-                rewrite_local_calls(then_block, module_name, local_functions);
+                rewrite_expression(condition, module_name, local_functions, shadowed_names);
+                let mut then_shadowed = shadowed_names.clone();
+                rewrite_block_local_calls(
+                    then_block,
+                    module_name,
+                    local_functions,
+                    &mut then_shadowed,
+                );
                 if let Some(block) = else_block {
-                    rewrite_local_calls(block, module_name, local_functions);
+                    let mut else_shadowed = shadowed_names.clone();
+                    rewrite_block_local_calls(
+                        block,
+                        module_name,
+                        local_functions,
+                        &mut else_shadowed,
+                    );
                 }
             }
             Statement::While { condition, body } => {
-                rewrite_expression(condition, module_name, local_functions);
-                rewrite_local_calls(body, module_name, local_functions);
+                rewrite_expression(condition, module_name, local_functions, shadowed_names);
+                let mut body_shadowed = shadowed_names.clone();
+                rewrite_block_local_calls(body, module_name, local_functions, &mut body_shadowed);
             }
             Statement::Loop { body } => {
-                rewrite_local_calls(body, module_name, local_functions);
+                let mut body_shadowed = shadowed_names.clone();
+                rewrite_block_local_calls(body, module_name, local_functions, &mut body_shadowed);
             }
             Statement::Break | Statement::Continue => {}
         }
@@ -262,24 +300,28 @@ fn rewrite_expression(
     expression: &mut Expression,
     module_name: &str,
     local_functions: &HashSet<String>,
+    shadowed_names: &HashSet<String>,
 ) {
     match expression {
         Expression::Binary { left, right, .. } => {
-            rewrite_expression(left, module_name, local_functions);
-            rewrite_expression(right, module_name, local_functions);
+            rewrite_expression(left, module_name, local_functions, shadowed_names);
+            rewrite_expression(right, module_name, local_functions, shadowed_names);
         }
         Expression::Unary { operand, .. } => {
-            rewrite_expression(operand, module_name, local_functions);
+            rewrite_expression(operand, module_name, local_functions, shadowed_names);
         }
         Expression::Call { callee, arguments } => {
             if let Expression::Identifier(name) = &mut **callee {
-                if !name.contains('.') && local_functions.contains(name) {
+                if !name.contains('.')
+                    && local_functions.contains(name)
+                    && !shadowed_names.contains(name)
+                {
                     *name = format!("{}.{}", module_name, name);
                 }
             }
 
             for argument in arguments {
-                rewrite_expression(argument, module_name, local_functions);
+                rewrite_expression(argument, module_name, local_functions, shadowed_names);
             }
         }
         Expression::Literal(_) | Expression::Identifier(_) => {}
