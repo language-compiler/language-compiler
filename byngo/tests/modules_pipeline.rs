@@ -823,3 +823,84 @@ function value() {
 
     let _ = std::fs::remove_dir_all(&directory);
 }
+
+#[test]
+fn module_local_function_call_respects_parameter_shadowing() {
+    let directory = temporary_directory("parameter-shadowing");
+
+    std::fs::write(
+        directory.join("main.s"),
+        "program ParameterShadowingTest\nimport math\nfunction main() {}\n",
+    )
+    .expect("should write root source");
+
+    std::fs::write(
+        directory.join("math.s"),
+        r#"
+module math
+
+function helper() {
+    return 42
+}
+
+function invoke(helper) {
+    return helper()
+}
+"#,
+    )
+    .expect("should write math module");
+
+    let (success, diagnostic) = module_check_result(&directory.join("main.s"));
+
+    assert!(
+        !success,
+        "A parameter must shadow a same-named module function"
+    );
+    assert!(
+        diagnostic.contains("'helper' is not callable"),
+        "Unexpected diagnostic:\n{diagnostic}"
+    );
+
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[test]
+fn module_local_function_call_respects_local_variable_shadowing() {
+    let directory = temporary_directory("local-variable-shadowing");
+
+    std::fs::write(
+        directory.join("main.s"),
+        "program LocalVariableShadowingTest\nimport math\nfunction main() {}\n",
+    )
+    .expect("should write root source");
+
+    std::fs::write(
+        directory.join("math.s"),
+        r#"
+module math
+
+function helper() {
+    return 42
+}
+
+function invoke() {
+    let helper = 1
+    return helper()
+}
+"#,
+    )
+    .expect("should write math module");
+
+    let (success, diagnostic) = module_check_result(&directory.join("main.s"));
+
+    assert!(
+        !success,
+        "A local variable must shadow a same-named module function"
+    );
+    assert!(
+        diagnostic.contains("'helper' is not callable"),
+        "Unexpected diagnostic:\n{diagnostic}"
+    );
+
+    let _ = std::fs::remove_dir_all(&directory);
+}
