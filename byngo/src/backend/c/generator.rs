@@ -373,6 +373,61 @@ static void byngo_print(Value *args, size_t count) {
     putchar('\n');
 }
 
+static Value byngo_input(void) {
+    size_t capacity = 128;
+    size_t length = 0;
+    char *buffer = malloc(capacity);
+    if (buffer == NULL)
+        runtime_error("Out of memory while reading input");
+
+    int character;
+    while ((character = getchar()) != EOF && character != '\n') {
+        if (length + 1 >= capacity) {
+            if (capacity > SIZE_MAX / 2) {
+                free(buffer);
+                runtime_error("Input line is too large");
+            }
+
+            size_t new_capacity = capacity * 2;
+            char *resized = realloc(buffer, new_capacity);
+            if (resized == NULL) {
+                free(buffer);
+                runtime_error("Out of memory while reading input");
+            }
+
+            buffer = resized;
+            capacity = new_capacity;
+        }
+
+        buffer[length++] = (char)character;
+    }
+
+    if (length > 0 && buffer[length - 1] == '\r')
+        length--;
+
+    buffer[length] = '\0';
+
+    StringAllocation *allocation = malloc(sizeof(StringAllocation));
+    if (allocation == NULL) {
+        free(buffer);
+        runtime_error("Out of memory tracking input string");
+    }
+
+    allocation->data = buffer;
+    allocation->next = string_allocations;
+    string_allocations = allocation;
+
+    return v_string(buffer);
+}
+
+static Value byngo_panic(Value message) {
+    if (message.kind != V_STRING)
+        runtime_error("panic expects string");
+
+    runtime_error(message.as.s);
+    return v_null();
+}
+
 "#,
         );
 
@@ -937,6 +992,34 @@ static void byngo_print(Value *args, size_t count) {
                             } else {
                                 call
                             }
+                        } else if callee == "input" {
+                            if !args.is_empty() {
+                                return Err(format!(
+                                    "Builtin 'input' expects no arguments, but received {}",
+                                    args.len()
+                                ));
+                            }
+
+                            let call = "byngo_input()".to_string();
+                            if let Some(destination) = destination {
+                                format!("{} = {};", t(destination)?, call)
+                            } else {
+                                format!("(void){};", call)
+                            }
+                        } else if callee == "panic" {
+                            if args.len() != 1 {
+                                return Err(format!(
+                                    "Builtin 'panic' expects exactly one argument, but received {}",
+                                    args.len()
+                                ));
+                            }
+
+                            let call = format!("byngo_panic({})", args[0]);
+                            if let Some(destination) = destination {
+                                format!("{} = {};", t(destination)?, call)
+                            } else {
+                                format!("(void){};", call)
+                            }
                         } else {
                             let (callee_index, expected_args) = function_indices
                                 .get(callee)
@@ -990,5 +1073,42 @@ static void byngo_print(Value *args, size_t count) {
 
         out.push_str("    return v_null();\n}\n");
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod input_panic_builtin_tests {
+    use super::CGenerator;
+    use crate::sir::{Block, Function, Instruction, Module, Value};
+
+    #[test]
+    fn native_backend_emits_input_and_panic_runtime_calls() {
+        let mut main = Function::new("main", vec![]);
+        let mut entry = Block::new("entry");
+        entry.push(Instruction::Call {
+            destination: Some("line".into()),
+            callee: "input".into(),
+            arguments: vec![],
+        });
+        entry.push(Instruction::LoadConst {
+            destination: "message".into(),
+            value: Value::String("failure".into()),
+        });
+        entry.push(Instruction::Call {
+            destination: None,
+            callee: "panic".into(),
+            arguments: vec!["message".into()],
+        });
+        entry.push(Instruction::Return { value: None });
+        main.add_block(entry);
+
+        let mut module = Module::new("native_builtin_test");
+        module.add_function(main);
+
+        let generated = CGenerator::generate(&module).expect("native code should generate");
+        assert!(generated.contains("static Value byngo_input(void)"));
+        assert!(generated.contains("static Value byngo_panic(Value message)"));
+        assert!(generated.contains("= byngo_input();"));
+        assert!(generated.contains("byngo_panic("));
     }
 }
